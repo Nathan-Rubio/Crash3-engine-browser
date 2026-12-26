@@ -33,7 +33,7 @@ Prepared at the end of the Crash 2 project. Done:
 
 - Plan step 6: scenery, cameras, object models, sprites, text and the particle fields draw (sections "Scenery and world
   renderers", "Object models" and "Camera modes"). Seen in the browser at the start of 23 levels: scenery
-  looks right in 13 (02 0A 0B 0C 0E 10 12 14 18 1B 1C 1D 24); 28 is nearly all black, cause not known (25 is too, as it should be: the night race); 3B and 3C are menus; Crash
+  looks right in 13 (02 0A 0B 0C 0E 10 12 14 18 1B 1C 1D 24); 25 and 28 are dark on purpose (the night race; the intro film); 3B and 3C are menus; Crash
   drawn, textured and animated in 10, 0C and 1B, HUD, Continue screen, title text and stars. The sea of the
   water levels and the ground of the flying levels draw too (section "The sea and the flying levels' ground").
 
@@ -277,6 +277,20 @@ counts are over all 2634 paths of the disc.
 - Streaks (rain) 80043050: the box is 32768 x 16384 x 32768. Dots (stars) 80043310: brought onto a sphere, y upward only.
 - Not ported: flags 0x4000000 (property 0x2F9) and 0x345.
 
+## Level 28 and the white blocks of 10 (2026-12-26)
+
+Neither needed a change to the engine.
+
+- **28 is the intro film** (IntOC, no player), about 4,800 frames, then it asks for level 2. It starts with the space station in front of
+  the Earth, and is black where the script fades it (frames 520 to 640, level 255). The scenes with Uka Uka and Cortex (zones 06, 07, a7)
+  have flag 4, dark with one moving light. The black pictures of step 6 were taken in such moments. It runs without a script fault.
+- 80021E94 gives 28 another way to put polygons in the ordering table (800415A4 for 80041550, under flag 0x400000). That is only the draw
+  order, which the depth buffer replaces.
+- **The white blocks of 10** were the metal crates of the first stack. Before step 7 the scale of an object's path was not read, so the
+  stack stood 5,500 units to the right and its crates 1,600 apart instead of 400, up between the trees.
+- In 10 the drops of the fish's splash (PartC state 25) go to height 0x80000000 while the camera flies in: there the zone's settings have no water
+  (no flag 1), and the program sets g[118] to that value too. Not a fault.
+
 ## The sea and the flying levels' ground (2026-12-26, `surface.ts`)
 
 main_loop draws them after the world, when g_updateMask & 0x20000001, from the zone's flags (80067A28). Each is a grid of 48 x 48
@@ -467,7 +481,7 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
 3. **Name the program**: done 2026-12-26 (`NameCrash3.java`).
 4. **Move the addresses**: done 2026-12-26 (section "Addresses moved").
 5. **GOOL**: done 2026-12-26, but for the GOOL listing tools (`decompile.ts`, `gooldis`, `goolformat`), still Crash 2's.
-6. **See it**: done 2026-12-26. Level 28 nearly black and white blocks in 10 are still to explain.
+6. **See it**: done 2026-12-26. What looked wrong then is explained: see "Level 28 and the white blocks of 10".
 7. **Play it**: physics, collision, solids, spawning, deaths, level changes; then sound, memory card, warp room, HUD, pause.
 8. **New ways to play**, one at a time, with the levels that use them.
 9. **Demos**: Crash 3 has 7 PBAK entries, so the frame by frame comparison works here too. Do it as soon as levels run, not
