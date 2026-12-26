@@ -7,7 +7,7 @@
 // - The water's own level under Crash: 4 bits per 0x80000 of x and z, in the fifth item of the level's third entry.
 //
 // The game sets the pointers in world_render_mode_from_zone (80021E94) and the frame in the water's draw routine
-// (80043FFC), under zone render flag 0x1000000. The drawing itself is not ported yet; this keeps the values both leave
+// (80043FFC), under zone render flag 0x1000000. `surface.ts` draws it; this keeps the values both leave
 // in the world drawing block (800676B0). The flag is not tested: only levels with this water have the entries.
 import type { Ram } from "../ram.ts";
 import { entryEid } from "../nsf.ts";

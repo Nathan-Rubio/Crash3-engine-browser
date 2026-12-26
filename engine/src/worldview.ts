@@ -14,12 +14,13 @@ import { LOD_SHIFTS, type Scenery } from "./scenery.ts";
 import { TABLE_HEAD, WORLD_STRIDE, type PrimitiveList, type WorldMesh } from "./worldmesh.ts";
 import type { GameCamera } from "./gamecamera.ts";
 import { PAD, type Player, shrunkProjection } from "./player.ts";
-import type { LevelCarry } from "./gool/runtime.ts";
+import { G, type LevelCarry } from "./gool/runtime.ts";
 import { FAR_KIND, SCREEN_DEPTH, forcedBlend, objectMesh, type ObjectDraw } from "./objmesh.ts";
 import { listedTriangles, type DrawLists } from "./slst.ts";
 import type { ParticleField } from "./effects.ts";
 import type { Ram } from "./ram.ts";
 import { drawShadow, shadowPairs } from "./shadow.ts";
+import { Surface, SURFACE_STRIDE, type SurfaceDraw } from "./surface.ts";
 
 const FRAME = 1 / 30; // world animation runs on game frames, 30 per second
 const NEAR = 30, FAR = 300000;
@@ -350,6 +351,55 @@ void main() {
   color = vec4(min(rgb, 1.0), 1.0);
 }`;
 
+// The sea and the flying levels' ground (surface.ts): the same texel lookup, with the CLUT and page words in each corner
+const SURFACE_VERTEX = `#version 300 es
+layout(location = 0) in vec3 aAt;
+layout(location = 1) in vec4 aColor;
+layout(location = 2) in vec4 aTexture;
+uniform mat4 uMatrix;
+uniform float uNearer;
+out vec3 vColor;
+centroid out vec2 vUv;
+flat out ivec2 vWords;
+void main() {
+  gl_Position = uMatrix * vec4(aAt, 1.0);
+  vColor = aColor.rgb;
+  vUv = aTexture.xy;
+  vWords = ivec2(aTexture.zw);
+  float w = gl_Position.w - uNearer;
+  if (uNearer > 0.0 && w > ${NEAR}.0) gl_Position.z = (${(FAR + NEAR) / (FAR - NEAR)} + ${(-2 * FAR * NEAR) / (FAR - NEAR)} / w) * gl_Position.w;
+}`;
+const SURFACE_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2DArray;
+uniform usampler2DArray uPages;
+uniform int uLayer, uPass; // -1 opaque, 0-3 the blend mode, 4 untextured
+uniform bool uTextured;
+in vec3 vColor;
+centroid in vec2 vUv;
+flat in ivec2 vWords;
+out vec4 color;
+uint byteAt(int x, int y) { return texelFetch(uPages, ivec3(x & 511, y & 127, uLayer), 0).r; }
+uint halfAt(int x, int y) { return byteAt(2 * x, y) | (byteAt(2 * x + 1, y) << 8); }
+void main() {
+  if (uPass == 4) { color = vec4(vColor, 1.0); return; }
+  vec3 rgb = vColor;
+  bool semi = true;
+  if (uTextured) {
+    ivec2 uv = ivec2(floor(vUv + 0.001)) & ivec2(255, 127);
+    int column = (vWords.y & 3) * 64, mode = (vWords.y >> 7) & 3;
+    int palette = (vWords.x & 63) * 16, row = (vWords.x >> 6) & 127;
+    uint px = mode == 0 ? halfAt(palette + int((halfAt(column + (uv.x >> 2), uv.y) >> uint((uv.x & 3) * 4)) & 15u), row)
+      : mode == 1 ? halfAt(palette + int(byteAt(column * 2 + uv.x, uv.y)), row) : halfAt(column + uv.x, uv.y);
+    if (px == 0u) discard;
+    semi = (px & 0x8000u) != 0u;
+    rgb = min(vec3(px & 31u, (px >> 5) & 31u, (px >> 10) & 31u) / 31.0 * vColor * (255.0 / 128.0), 1.0);
+  }
+  if (uPass < 0 || !semi) color = vec4(rgb, 0.0);
+  else color = uPass == 0 ? vec4(rgb * 0.5, 0.5) : uPass == 3 ? vec4(rgb * 0.25, 1.0) : vec4(rgb, 1.0);
+}`;
+
 export interface WorldLevel {
   /** Every world (WGEO) of the level by entry ID; sky domes are drawn around the camera, before the others. */
   worlds: Map<number, { mesh: WorldMesh; sky: boolean; scenery: Scenery }>;
@@ -548,6 +598,8 @@ export class WorldView {
     this.marker ??= this.upload(markerMesh());
     this.camera = level.camera;
     this.player = level.player;
+    const ram = level.player?.runtime.ram;
+    this.surface = ram ? Surface.of(level.player!.runtime.nsf, ram.r32(ram.r32(G.levelHeader) + 8)) : null;
     if (this.player) this.player.jetpackDirect = this.direct;
     this.pages = this.texture(gl.TEXTURE_2D_ARRAY);
     gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.R8UI, 512, 128, Math.max(1, level.pages.length));
@@ -1022,6 +1074,77 @@ export class WorldView {
     return crash;
   }
 
+  /** The sea or the flying levels' ground (surface.ts); null in the other levels. */
+  private surface: Surface | null = null;
+  private surfaceProgram: { program: WebGLProgram; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
+
+  /** This frame's surface, as main_loop asks for it (80011C50: g_updateMask 0x20000001 and the zone's flags); null without. */
+  private surfaceDraws(): SurfaceDraw[] | null {
+    const ram = this.player?.runtime.ram;
+    if (!this.surface || !ram || !(ram.r32(G.updateMask) & 0x20000001)) return null;
+    const { right, up } = this.axes();
+    const draws = this.surface.draws(ram.r32(0x80067a28 | 0), ram.r32(G.gameTimer) >>> 0, this.position, right, up, this.distance());
+    return draws.length ? draws : null;
+  }
+
+  private drawSurface(draws: SurfaceDraw[], matrix: Float32Array): void {
+    if (!draws.length) return;
+    const gl = this.gl;
+    if (!this.surfaceProgram) {
+      const program = gl.createProgram()!;
+      for (const [type, src] of [[gl.VERTEX_SHADER, SURFACE_VERTEX], [gl.FRAGMENT_SHADER, SURFACE_FRAGMENT]] as const) {
+        const sh = gl.createShader(type)!;
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh) ?? "surface shader");
+        gl.attachShader(program, sh);
+      }
+      gl.linkProgram(program);
+      const vao = gl.createVertexArray()!, buffer = gl.createBuffer()!;
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      for (const i of [0, 1, 2]) gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, SURFACE_STRIDE, 0);
+      gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, SURFACE_STRIDE, 12);
+      gl.vertexAttribPointer(2, 4, gl.UNSIGNED_SHORT, false, SURFACE_STRIDE, 16);
+      this.surfaceProgram = { program, vao, buffer };
+    }
+    const { program, vao, buffer } = this.surfaceProgram;
+    gl.useProgram(program);
+    const at = (name: string) => gl.getUniformLocation(program, name);
+    gl.uniformMatrix4fv(at("uMatrix"), false, matrix);
+    gl.uniform1i(at("uPages"), 0);
+    gl.uniform1i(at("uTextured"), Number(this.textured));
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.pages);
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.disable(gl.CULL_FACE);
+    for (const d of draws) {
+      const layer = this.layers.get(d.tpag);
+      if (layer === undefined) continue;
+      gl.uniform1i(at("uLayer"), layer);
+      gl.uniform1i(at("uPass"), d.pass === "opaque" ? -1 : d.pass === "darken" ? 4 : d.pass);
+      gl.uniform1f(at("uNearer"), d.nearer);
+      gl.bufferData(gl.ARRAY_BUFFER, d.data, gl.STREAM_DRAW);
+      if (d.pass === "opaque") gl.disable(gl.BLEND);
+      else {
+        gl.enable(gl.BLEND);
+        gl.depthMask(false);
+        const minus = d.pass === "darken" || d.pass === 2;
+        gl.blendEquation(minus ? gl.FUNC_REVERSE_SUBTRACT : gl.FUNC_ADD);
+        // the alpha is how much of the picture stays under the texel
+        gl.blendFunc(gl.ONE, minus ? gl.ONE : gl.SRC_ALPHA);
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, d.data.byteLength / SURFACE_STRIDE);
+      gl.depthMask(true);
+    }
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.useProgram(this.program);
+  }
+
   /** The silhouettes in the shadows' textures (shadow.ts), from the models as this frame has them. */
   private drawShadows(ram: Ram, draws: ObjectDraw[]): void {
     const gl = this.gl;
@@ -1355,7 +1478,7 @@ export class WorldView {
     // frame_end's copy of the full-screen picture (FUN_8002706C) goes under everything the frame then draws
     const picture = game ? this.player?.screenPicture : null;
     if (picture) this.drawScreenPicture(picture);
-    if (!this.worlds.size) return;
+    if (!this.worlds.size && !this.player) return;
     gl.useProgram(this.program);
     const u = this.uniforms;
     gl.activeTexture(gl.TEXTURE0);
@@ -1397,7 +1520,8 @@ export class WorldView {
     // the stars, rain, snow and dots (effects.ts), for the game camera: those in the last slots go behind the world,
     // and behind the sky's polygons but for the farthest
     const fields = game && this.effects ? (this.player?.fields ?? []) : [];
-    const ordered = !!game && !!this.player && !this.player.drawsWorld;
+    const surface = this.surfaceDraws();
+    const ordered = !!game && !!this.player && !this.player.drawsWorld && !surface;
     for (const f of fields) if (!ordered && f.slot <= 1) this.drawField(f, true);
     gl.useProgram(this.program);
     const ram = this.player?.runtime.ram;
@@ -1426,12 +1550,14 @@ export class WorldView {
     // everything solid first, then what shows through, as the game's far-to-near order comes out: a portal's rings
     // blend over the solid disc behind them, water over what is under it
     for (const world of shown) if (!world.sky) this.draw(world, matrix, listed, "solid");
+    if (surface) this.drawSurface(surface.filter((d) => d.pass === "opaque"), matrix);
     const ground = this.effects ? this.player?.ground : null;
     if (ground) this.drawGround(ground, matrix, shown, list ?? null, zone?.worlds ?? []);
     let crash = false;
     if (!ordered) crash = this.drawObjects(matrix, draws, "solid");
     for (const world of shown) if (!world.sky) this.draw(world, matrix, listed, "blended");
     if (listed) under(FAR_GAPS, "blended");
+    if (surface) this.drawSurface(surface.filter((d) => d.pass !== "opaque"), matrix);
     const end = () => this.drawFrameEnd(drawn.cover, x0, y0, w, h);
     if (ordered) this.drawOrdered(matrix, draws, fields, end);
     else {

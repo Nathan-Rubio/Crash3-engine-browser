@@ -34,8 +34,8 @@ Prepared at the end of the Crash 2 project. Done:
 - Plan step 6: scenery, cameras, object models, sprites, text and the particle fields draw (sections "Scenery and world
   renderers", "Object models" and "Camera modes"). Seen in the browser at the start of 23 levels: scenery
   looks right in 13 (02 0A 0B 0C 0E 10 12 14 18 1B 1C 1D 24); 25 and 28 are nearly all black, cause not known; 3B and 3C are menus; Crash
-  drawn, textured and animated in 10, 0C and 1B, HUD, Continue screen, title text and stars. **Not drawn: the sea of the
-  water levels and the ground of the flying levels**, meshes of their own (same section).
+  drawn, textured and animated in 10, 0C and 1B, HUD, Continue screen, title text and stars. The sea of the
+  water levels and the ground of the flying levels draw too (section "The sea and the flying levels' ground").
 
 - Plan step 7, first part: **levels can be played**: Crash lands, walks, jumps, spins, breaks crates, dies, comes back, and
   pauses (section "Playing"). Seen in the browser in 02 0A 0C 0E 10 12 14 1B 26. Left of step 7: the memory card and the rest of
@@ -272,9 +272,29 @@ counts are over all 2634 paths of the disc.
 
 - Crash 2's renderers 0x20, 0x100, 0x200, 0x8000 and 0x200000 are gone.
 - Streaks (rain) 80043050: the box is 32768 x 16384 x 32768. Dots (stars) 80043310: brought onto a sphere, y upward only.
-- **Not ported: the sea** (flag 0x1000000, levels 0D 19 21 27, and 0E 1C as a ceiling): 80043FFC, 800452A0 and 8005D370 build it each
-  frame from entries Wat1R, Wat2R (14 items each) and Wat3R-WatER (three to a level); **the ground of the flying levels**
-  (flag 0x10000000, 05 13 17 1F): 800435DC, from Ter1R-Ter4R. Also flags 0x4000000 (property 0x2F9) and 0x345.
+- Not ported: flags 0x4000000 (property 0x2F9) and 0x345.
+
+## The sea and the flying levels' ground (2026-12-26, `surface.ts`)
+
+main_loop draws them after the world, when g_updateMask & 0x20000001, from the zone's flags (80067A28). Each is a grid of 48 x 48
+cells around the camera, made anew every frame; the game skips the cells behind the camera (tables 8005D2E8, 8005D31C) and
+draws in one of four orders by the camera's yaw, ours makes every cell and uses the depth buffer.
+
+- **Sea**, 80043FFC, flag 0x1000000: 0D 19 21 27, and 0E 1C as a ceiling at y -4800. Cells of 1024. Wat1R and Wat2R hold 28 frames of
+  32 x 32 words, 8 ticks each and blended: byte 3 the height, 0 and 1 the place in the texture, 2 the brightness. The level's first
+  entry (Wat3R, 6, 9, C) is a map of 256 x 255 cells: bits 0-4 how high the waves are, bits 5-7 water, none, or half a cell. All
+  added to the picture; fades out from 2048 to 6144 quarters of a unit. The texture is item 3 of the level's third entry (Wat5R, 8, B,
+  E), or item 14 of Wat2R in 0E 1C.
+- The game counts the sea's columns from 25600 left of the camera but draws them from 24576, so **the sea it draws is one cell to the
+  right of the heights the objects float at** (800450D4) and of the buoys. Kept as it is.
+- **Buoys**, 800452A0, not in 0E 1C: item 0 of the third entry has 256 row offsets, then pairs (column, kind); a kind lasts until the next
+  pair's column. 1 yellow, else red. Item 1: 16 frames, and one for far away.
+- **Ground**, 800435DC, flag 0x10000000: 05 13 17 1F. Cells of 4096, from a map of 64 x 64 that repeats (item 1 of Ter4R, Ter1R, Ter2R,
+  Ter3R): byte 3 the height / 32, the rest the colour. Item 0: textures for 8 x 8 cells, four times over, one for each drawing order.
+  From 16384 to 20480 quarters it fades: the picture behind is darkened, then the cell added.
+- **Not ported: the jet ski**: its movement on the waves (80044CA0, state 10, from gool_object_physics) and its wake (written by
+  8005D968, drawn by 8005D370). Step 8.
+- `test/surface.ts`: draws all ten levels from 144 places each, and compares the sea's heights with `waves.ts` (within 8 units).
 
 ## Object models (2026-12-26, `objmodel.ts`, `objmesh.ts`, `gool/water.ts`)
 
@@ -395,7 +415,7 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
 3. **Name the program**: done 2026-12-26 (`NameCrash3.java`).
 4. **Move the addresses**: done 2026-12-26 (section "Addresses moved").
 5. **GOOL**: done 2026-12-26, but for the GOOL listing tools (`decompile.ts`, `gooldis`, `goolformat`), still Crash 2's.
-6. **See it**: done 2026-12-26, but for the sea and the flying levels' ground, which go with step 8.
+6. **See it**: done 2026-12-26. Levels 25 and 28 nearly black and white blocks in 10 are still to explain.
 7. **Play it**: physics, collision, solids, spawning, deaths, level changes; then sound, memory card, warp room, HUD, pause.
 8. **New ways to play**, one at a time, with the levels that use them.
 9. **Demos**: Crash 3 has 7 PBAK entries, so the frame by frame comparison works here too. Do it as soon as levels run, not
