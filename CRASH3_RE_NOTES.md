@@ -47,7 +47,8 @@ Prepared at the end of the Crash 2 project. Done:
 - Plan step 9, demos: the title's seven demos play as in the original, to the same last frame, place and state
   (section "The demos, beside the real game").
 
-- The 19 ordinary levels can be finished (section "The ordinary levels, played to their ends").
+- The 19 ordinary levels can be finished, and the five bosses beaten (sections "The ordinary levels, played to their ends"
+  and "The boss fights").
 
 Not done: the rest of steps 7 and 8, and the plan after step 9.
 
@@ -515,8 +516,20 @@ Not covered: sound, the picture itself, and all that the demos don't show (bosse
 - 18's flood is a cycle of 300 frames of g[194]: dry for 120, then it rises, about 270 at its highest, and falls. High floors and
   the raft PlatC #280 (59903, 117760), which floats up with the water, are the safe places. Player states 65, 67, 69: caught.
 - **Not covered:** the runs take the shortest way: no boxes, gems, bonus rounds, death routes or time trials, and they
-  are not compared with the real game. The jet ski levels (0D 19 21 27) and the bosses have not been finished: the search finds
+  are not compared with the real game. The jet ski levels (0D 19 21 27) have not been finished: the search finds
   no way through the ski levels yet (it steers straight at the exit, and there are no camera path points to follow).
+
+## The boss fights (2026-12-26, `tools/bossfight.ts`, `test/playthrough.ts`)
+
+- All five can be won with the pad only, from the level's start, without a script fault: 03 Dingodile (DingC), 04 N. Tropy (NTroC),
+  05 N. Gin (NGinC), 06 Tiny (TigOC), 07 Cortex (NCorC). No engine change was needed. The runs are in `test/plays.json`.
+- The bar on the screen is BosBC state 1; its creator (+0x50) is the boss, with the health in v41 (+0xE4), or v57 (+0x124) for N. Gin.
+  Three hits each. N. Gin has two ships: five parts, then seven; the second one's six guns take 20 hits each (their own v41, states
+  27 28 39 to 42), and the body follows.
+- After the fight 03 to 06 ask for level 3A. 07 asks for 29 (WillC @16a5), or 2A when a value reaches 0xFA000 (@16a1, probably the
+  percentage, x.12). 29 and 2A run by themselves to their ends (4843 and 7950 frames) and then ask for the warp room.
+- N. Gin was beaten without the refilled health that `test/flight.ts` uses. It is close: the run ends with 2 of 100 left.
+- **Not covered:** the attack patterns, their speed and the picture are not compared with the real game. The scripts are the disc's own.
 
 ## Memory card (2026-12-26, `gool/cardmanager.ts`)
 

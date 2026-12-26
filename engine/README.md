@@ -38,7 +38,8 @@ disassembled. In Crash 2 level 3C is the title and 02 the warp room; Crash 3 see
 `gool/decompile.ts` (with `gool/names.json`, run by `tools/decompile.ts`) turns scripts into readable pseudo-code, but still
 for Crash 1's opcodes and variable names; the pages do not use it. `tools/extract.ts` unpacks a disc image and
 `tools/dumpframes.ts` records the engine for [the comparison with the real game](../tools/duckstation/README.md). `tools/autopilot.ts`
-plays a level to its exit by itself; `test/playthrough.ts` repeats the runs it found (`test/plays.json`).
+plays a level to its exit by itself and `tools/bossfight.ts` wins a boss fight; `test/playthrough.ts` repeats the runs
+they found (`test/plays.json`).
 
 ## Tests
 
