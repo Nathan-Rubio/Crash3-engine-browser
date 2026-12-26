@@ -33,12 +33,12 @@ Prepared at the end of the Crash 2 project. Done:
 
 - Plan step 6: scenery, cameras, object models, sprites, text and the particle fields draw (sections "Scenery and world
   renderers", "Object models" and "Camera modes"). Seen in the browser at the start of 23 levels: scenery
-  looks right in 13 (02 0A 0B 0C 0E 10 12 14 18 1B 1C 1D 24); 25 and 28 are nearly all black, cause not known; 3B and 3C are menus; Crash
+  looks right in 13 (02 0A 0B 0C 0E 10 12 14 18 1B 1C 1D 24); 28 is nearly all black, cause not known (25 is too, as it should be: the night race); 3B and 3C are menus; Crash
   drawn, textured and animated in 10, 0C and 1B, HUD, Continue screen, title text and stars. The sea of the
   water levels and the ground of the flying levels draw too (section "The sea and the flying levels' ground").
 
-- Plan step 8, begun: the jet ski (section "The jet ski and the stick") and the flying levels, which can be played to their ends
-  (section "The flying levels").
+- Plan step 8, begun: the jet ski (section "The jet ski and the stick") the flying levels and the motorbike races, which can be played to their
+  ends (sections "The flying levels" and "The motorbike races").
 
 - Plan step 7, first part: **levels can be played**: Crash lands, walks, jumps, spins, breaks crates, dies, comes back, and
   pauses (section "Playing"). Seen in the browser in 02 0A 0C 0E 10 12 14 1B 26. Left of step 7: the memory card and the rest of
@@ -326,6 +326,28 @@ draws in one of four orders by the camera's yaw, ours makes every cell and uses 
   (the pad's vibration). g[195] (80069204) is 0 or the graphics chip's type.
 - Not compared with the real game in DuckStation.
 
+## The motorbike races (2026-12-26)
+
+- 14, 15, 20 and 25 run to their ends, won or lost, without a change to the engine. Player state 14 (obj+0x100 >> 28) changes two things
+  in the program: solid boxes 100000 wider (8002D0E8), and with g_updateMask 0x40000000 the solids touched again after the objects
+  (8001D16C). Both were ported in step 7. The rest is scripts.
+- WilkC (WillC's states 44 to 55): 44 waits at the lights, 45 start boost, 46 stands, 47 rides, 48 jump (BiROC, event 21), 49 stopped by
+  an obstacle, 51 arrow pad, 52 blown up, 53 off the road, **54 lost, 55 won**.
+- Controls: X drives, R1, Circle or Square brakes, the stick (D-pad) steers. **Start boost:** press X after the second light and hold it until
+  green (event 76 of RBrOC with 1, 2, 3). Holding it from before gives none; letting go loses it.
+- Speeds (obj+0x104): 2867200 at most, 3686400 on an arrow pad (BikOC state 21, event 60), cut to 1911466 and falling on the verge
+  (floor class 5, event 0x40 from the program at 8002B1CC).
+- The race's object is HRdOC subtype 0, state 1 (entity 100): v64 is the place. The rivals (HRdOC state 6) follow the road at fixed
+  speeds and send event 14 when they pass Crash or are passed. The first one home sets v41 to 1. At the finish line (RBrOC, g[11] = 2)
+  v41 becomes 258 for first place, else 257: low byte 1 means **lost** (event 14 to the player), 2 won (event 22).
+- After a win the level asks for 2. After a loss 14, 15 and 20 ask for 3A while there are no crystals or gems (g[191], someone talks), 25 for 2.
+- 25 is the night race: only the bike's light shows the road, and signs and cars fade in by distance (scripts test level 0x25). Its darkness
+  is meant.
+- `test/race.ts` drives each race with the pad only, as it comes and once with the place set to first at the finish. Racing honestly, an
+  autopilot came first in 15 and, after a search for good settings, in 20 (frame 3428); its best was third in 14 (3693, the
+  first rival is home at 3556) and second in 25 (4143, 4096).
+- Not compared with the real game in DuckStation.
+
 ## Object models (2026-12-26, `objmodel.ts`, `objmesh.ts`, `gool/water.ts`)
 
 - An animation frame no longer names its model: the script's animation record does (+0xC model, +0x10 frames). The
@@ -420,7 +442,7 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
   kind 5 (8003FC18): flat 0x204088, the pixel 0x1111, so four texels of palette entry 1. The picture in the file (a grey ramp) is only a
   placeholder. The shadow objects are at 800690C4 and 800691E0, the owners' draw records at 80060A98 / 80060A9C. The table 8005C230
   is the flash setup by emitter kind (record word 10).
-- **Tests:** pass: camera collide collision death fade gool leftovers levelchange levels music objects pause physics flight scenery slst
+- **Tests:** pass: camera collide collision death fade gool leftovers levelchange levels music objects pause physics flight race scenery slst
   spawns streams touch turned waves. Fail: `soundends` (the spin's sound spn0A stops after about 14 frames in 12 and 1E; not known whether
   Crash 3's script does that, and the test finds no spins in 11), `sound` (28, 3A, 3B: no music; the test may read a Crash 2 offset),
   `effects` (title without stars in the test), `entities` (a camera item in 0D). Written for Crash 2's levels and not moved over:
@@ -445,7 +467,7 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
 3. **Name the program**: done 2026-12-26 (`NameCrash3.java`).
 4. **Move the addresses**: done 2026-12-26 (section "Addresses moved").
 5. **GOOL**: done 2026-12-26, but for the GOOL listing tools (`decompile.ts`, `gooldis`, `goolformat`), still Crash 2's.
-6. **See it**: done 2026-12-26. Levels 25 and 28 nearly black and white blocks in 10 are still to explain.
+6. **See it**: done 2026-12-26. Level 28 nearly black and white blocks in 10 are still to explain.
 7. **Play it**: physics, collision, solids, spawning, deaths, level changes; then sound, memory card, warp room, HUD, pause.
 8. **New ways to play**, one at a time, with the levels that use them.
 9. **Demos**: Crash 3 has 7 PBAK entries, so the frame by frame comparison works here too. Do it as soon as levels run, not
