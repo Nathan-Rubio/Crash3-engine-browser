@@ -900,6 +900,94 @@ export class WorldCollision {
   }
 
   /**
+   * Crash 3 80028ED8: the octree leaf of `box` (x, y, z and sizes, x.8) that holds p, moving along v. A solid leaf turns
+   * v round on the side p came in by, puts p on that side and is returned; an empty one sends p one step of v past
+   * where it leaves the leaf, and gives 0.
+   */
+  private bounceLeaf(c: number, v: number, box: number[], p: number[], vel: number[], depth: number): number {
+    const ram = this.rt.ram;
+    if (v && !(v & 1)) {
+      const split = [0, 1, 2].map((a) => depth < ram.s16(c + 0x1e + 2 * a));
+      const size = split.map((s, a) => (s ? Math.trunc(box[3 + a] / 2) : box[3 + a]));
+      let child = c + v;
+      for (let i = 0; i < (split[0] ? 2 : 1); i++) for (let j = 0; j < (split[1] ? 2 : 1); j++) for (let k = 0; k < (split[2] ? 2 : 1); k++) {
+        const at = [i, j, k].map((n, a) => (box[a] + (n ? size[a] : 0)) | 0);
+        if (at.every((o, a) => o < p[a] && p[a] <= ((o + size[a]) | 0))) {
+          const r = this.bounceLeaf(c, ram.u16(child), [...at, ...size], p, vel, depth + 1);
+          if (r) return r;
+        }
+        child += 2;
+      }
+      return 0;
+    }
+    const time = (side: number, from: number, speed: number) => Math.trunc((((side - from) | 0) << 8) / speed);
+    if (!v) {
+      let t = 0x7fffffff;
+      for (let a = 0; a < 3; a++) if (vel[a]) t = Math.min(t, time(vel[a] < 1 ? box[a] : box[a] + box[3 + a], p[a], vel[a]));
+      t = (t + 0x100) | 0;
+      for (let a = 0; a < 3; a++) p[a] = (p[a] + (Math.imul(t, vel[a]) >> 8)) | 0;
+      return 0;
+    }
+    const near = [0, 1, 2].map((a) => (vel[a] < 0 ? (box[a] + box[3 + a]) | 0 : box[a]));
+    let t = -0x80000000, axis = 0;
+    const reach = (a: number) => time(near[a], (p[a] - vel[a]) | 0, vel[a]);
+    const faster = (a: number, b: number) => Math.abs(vel[a]) > Math.abs(vel[b]);
+    if (vel[0]) t = reach(0);
+    if (vel[2]) {
+      const at = reach(2);
+      if (at > t || faster(2, 0)) [axis, t] = [2, at];
+    }
+    if (vel[1] && (reach(1) > t || faster(1, axis))) axis = 1;
+    vel[axis] = -vel[axis];
+    p[axis] = near[axis];
+    return v;
+  }
+
+  /**
+   * Crash 3 800296F8 (sub-op 0): moves p along v, a step at a time, until something is in the way: a solid object (+0xAC
+   * & 0x10, not +0x100 & 0x800000) within 20000 of it, which is returned, or a solid octree leaf, off which it bounces
+   * (bounceLeaf). 5 after 41 steps outside every zone (81 with the player in state class 8, behind and above him).
+   * In the huge zones of 1F the game's arithmetic can overflow and its loop then never ends; ours gives up with 5.
+   */
+  bounceTrace(p: number[], vel: number[]): number {
+    const rt = this.rt;
+    const ram = rt.ram;
+    if (!vel[0] && !vel[1] && !vel[2]) return 0;
+    const player = ram.r32(0x80060a90 | 0), h = this.header(ram.r32(0x80065d5c | 0)); // g_player, g_currentZone
+    const special = ram.r32(player + 0x100) >>> 28 === 8;
+    const limit = (ram.r32(player + 0x64) - (special && ram.r32(h + 0x2dc) & 0x800 ? 0x2ee000 : 0)) | 0;
+    let steps = 0;
+    for (let tries = 0; ; tries++) {
+      if (tries > 5000) return 5;
+      const from = [...p];
+      const q = [p[0] - 20000, p[1] - 20000, p[2] - 20000, p[0] + 20000, p[1] + 20000, p[2] + 20000];
+      for (let i = 0; i < rt.solids.count; i++) {
+        const e = rt.solids.entry(i), o = ram.r32(e + 4);
+        if (ram.r32(e) & 7 || !(ram.r32(o + 0xac) & 0x10) || ram.r32(o + 0x100) & 0x800000) continue;
+        const b = [0, 1, 2, 3, 4, 5].map((k) => ram.r32(e + 8 + 4 * k));
+        if ([0, 1, 2].every((a) => q[a] <= b[3 + a] && b[a] < q[3 + a])) return o;
+      }
+      const behind = special && ram.r32(player + 0x68) < p[2] && limit < p[1];
+      let found = false, hit = 0;
+      for (let i = 0; !behind && i < ram.r32(h + 0x190); i++) {
+        if (!(ram.r32(h + 0x1d4 + 4 * i) & 4)) continue;
+        const z = rt.resolve(h + 0x194 + 4 * i);
+        if (!this.inOctree(z, p)) continue;
+        const c = ram.r32(z + 0x14);
+        hit = this.bounceLeaf(c, ram.u16(c + 0x1c), [0, 1, 2, 3, 4, 5].map((k) => ram.r32(c + 4 * k) << 8), p, vel, 0);
+        if (p.every((v, a) => v === from[a])) return 0;
+        found = true;
+        steps = 0;
+        break;
+      }
+      if (hit) return hit;
+      if (found) continue;
+      if (++steps >= (behind ? 81 : 41)) return 5;
+      for (let a = 0; a < 3; a++) p[a] = (p[a] + vel[a]) | 0;
+    }
+  }
+
+  /**
    * FUN_80028A28 (sub-op 1): the floor under p: the octree leaf (mode 9) or the highest solid object top (+0xAC &
    * 0x20000) at most p's height within 20000 across, whichever is higher. p.y becomes the floor; returns the leaf value
    * or the object.

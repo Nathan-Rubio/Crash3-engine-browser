@@ -215,9 +215,48 @@ for (const f of files.filter((n) => /S0+[0-9A-F]+\.NSF$/i.test(n)).sort()) {
       }
     }
   }
+  // opcode 0x43 sub-op 0: bounceTrace against 800296F8
+  let hits = 0, solid = 0, outside = 0, endless = 0;
+  const posAt = moveAt, velAt = ram.alloc(16);
+  for (let n = 0; n < MOVES; n++) {
+    memory.set(saved.subarray(0, used));
+    const b = pick(boxes.length && random(3) === 0 ? boxes : zones), box = boxes.includes(b) ? [b[0] - 0x20000, b[1] - 0x20000, b[2] - 0x20000, b[3] - b[0] + 0x40000, b[4] - b[1] + 0x40000, b[5] - b[2] + 0x40000] : b;
+    const from = random(3) ? [0, 1, 2].map((a) => box[a] + random(box[a + 3])) : home.map((v) => v + around(0x40000));
+    const reach = pick([0x400, 0x2000, 0x8000]);
+    const way = [0, 1, 2].map(() => (random(6) ? around(reach) : 0));
+    ram.w32(player + 0x100, (pick([0, 0, 8]) << 28) | (flags & 0xfffffff));
+    const p = [...from], v = [...way];
+    const got = rt.physics.collision.bounceTrace(p, v);
+    from.forEach((x, a) => (ram.w32(posAt + 4 * a, x), ram.w32(velAt + 4 * a, way[a])));
+    patch(true);
+    cpu.r.fill(0);
+    cpu.r[R.sp] = stack;
+    cpu.r[R.gp] = 0x80060878 | 0;
+    cpu.r[R.a0] = posAt;
+    cpu.r[R.a0 + 1] = velAt;
+    let failed = "";
+    try {
+      cpu.run(ram, 0x800296f8 | 0);
+    } catch (e) {
+      failed = String(e);
+    }
+    patch(false);
+    const want = [cpu.r[2], ...[0, 1, 2].map((a) => ram.r32(posAt + 4 * a)), ...[0, 1, 2].map((a) => ram.r32(velAt + 4 * a))];
+    const mineIs = [got, ...p, ...v];
+    if (got === 5 && /ran \d+ instructions/.test(failed)) {
+      endless++; // the game's loop never ends here (seen in 1F); the port gives up
+      continue;
+    }
+    if (got === 5) outside++;
+    else if (got < 0) solid++;
+    else if (got) hits++;
+    if (failed || want.some((x, i) => x !== mineIs[i])) {
+      if (++wrong <= 3) console.log(`  ${id} trace #${n}: ${failed} from ${from} along ${way}: ${mineIs} here, ${want} in the game`);
+    }
+  }
   memory.set(saved);
   if (wrong) problems++;
-  console.log(`${wrong ? "PROBLEM " : ""}${id}: ${MOVES} moves, ${floors} on a floor, ${walls} turned by walls, ${ceilings} at a ceiling, ${touched} touching something, ${events} with events, ${boxes.length} solids; ${wrong} differ from the game's code`);
+  console.log(`${wrong ? "PROBLEM " : ""}${id}: ${MOVES} moves, ${floors} on a floor, ${walls} turned by walls, ${ceilings} at a ceiling, ${touched} touching something, ${events} with events, ${boxes.length} solids; ${MOVES} traces, ${hits} bounced, ${solid} at a solid, ${outside} outside, ${endless} endless in the game; ${wrong} differ from the game's code`);
 }
 console.log(`${total} moves; ${problems ? `${problems} problems` : "no problems"}`);
 process.exit(problems ? 1 : 0);

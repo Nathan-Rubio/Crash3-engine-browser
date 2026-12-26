@@ -47,6 +47,8 @@ Prepared at the end of the Crash 2 project. Done:
 - Plan step 9, demos: the title's seven demos play as in the original, to the same last frame, place and state
   (section "The demos, beside the real game").
 
+- The 19 ordinary levels can be finished (section "The ordinary levels, played to their ends").
+
 Not done: the rest of steps 7 and 8, and the plan after step 9.
 
 ## Disc (checked 2026-12-26)
@@ -467,7 +469,11 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
   Crash 3's script does that, and the test finds no spins in 11), `sound` (28, 3A, 3B: no music; the test may read a Crash 2 offset),
   `effects` (title without stars in the test), `entities` (a camera item in 0D). Written for Crash 2's levels and not moved over:
   credits disc gooldis goolformat ground jetpack looks mud snowgo.
-- **Open:** opcode 0x43 sub 0. Compared with the real game: only what the demos show (next section).
+- Opcode 0x43 sub 0 (800296F8, `bounceTrace`; the octree part 80028ED8, `bounceLeaf`) is ported: it moves a thing until a solid
+  object or a wall is in the way and turns its speed there. Thrown fruit (FruiC, every level) and SwiOC (0E, 1C) use it.
+  `test/collide.ts` compares it with the game's code, 400 traces a level. In the huge zones of 1F the arithmetic can
+  overflow and the game's own loop never ends; ours gives up after 5000 rounds.
+- Compared with the real game: only what the demos show (next section).
 
 ## The demos, beside the real game (2026-12-26, `tools/duckstation/`, `test/demo.ts`)
 
@@ -495,6 +501,22 @@ Not traced one by one: the rest in 19 (fruit a frame behind until collected, min
 Harmless: DispC +0x64, the vibration words g[112] and g[113].
 
 Not covered: sound, the picture itself, and all that the demos don't show (bosses, motorbikes, the tiger, menus).
+
+## The ordinary levels, played to their ends (2026-12-26, `tools/autopilot.ts`, `test/playthrough.ts`)
+
+- All 19 levels on foot, swimming or riding that have an exit portal are played from start to portal with the pad only, with
+  no script fault and nothing "not ported": 0A 0B 0C 0E 0F 10 11 12 16 18 1A 1B 1C 1D 1E 22 23 24 26. Each then asks for
+  level 3A (the scene after some first finishes) or 2 (the warp room).
+- The exit is entity type 0x1E (WEfOC) subtype 8. Touching it puts Crash in state 142 and sets `nextLevelId` (80060AC0).
+- `tools/autopilot.ts` finds a run by searching from saved states of the whole engine, nearest to the exit along the camera
+  paths first. `test/plays.json` holds the runs (pad words only), and `test/playthrough.ts` plays them again in about half
+  a minute. A change to how the engine plays can make a run miss a jump: search for a new run then.
+- 1C: the nearest exit is behind iron and nitro crates; the run takes the other one (`exit=1`). 26: rides the baby dinosaur.
+- 18's flood is a cycle of 300 frames of g[194]: dry for 120, then it rises, about 270 at its highest, and falls. High floors and
+  the raft PlatC #280 (59903, 117760), which floats up with the water, are the safe places. Player states 65, 67, 69: caught.
+- **Not covered:** the runs take the shortest way: no boxes, gems, bonus rounds, death routes or time trials, and they
+  are not compared with the real game. The jet ski levels (0D 19 21 27) and the bosses have not been finished: the search finds
+  no way through the ski levels yet (it steers straight at the exit, and there are no camera path points to follow).
 
 ## Memory card (2026-12-26, `gool/cardmanager.ts`)
 

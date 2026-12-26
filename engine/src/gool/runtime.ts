@@ -2688,7 +2688,7 @@ export class GoolRuntime {
 
   /**
    * gool_op_collision 80038700 (opcode 0x43): world probes from the object's position. Vector B (bits 15-17) gets the
-   * probed position, the result operand three words from the handler's stack frame. The disc uses sub-ops 1 (the floor
+   * probed position, the result operand three words from the handler's stack frame. The disc uses sub-ops 0 (bounceTrace), 1 (the floor
    * under the object, FUN_80028A28, into +0xD4), 3 (the light of the ground under it, FUN_80028FE0) and 6 (the light
    * its entity names, FUN_800294B4). For 1 and 3 the game never fills the three result words: they are whatever its
    * stack held there; here the frame starts zeroed, so they are 0 (the disc's scripts write them to v38-v40).
@@ -2708,12 +2708,12 @@ export class GoolRuntime {
     const pos = [ram.r32(obj + 0x60), ram.r32(obj + 0x64), ram.r32(obj + 0x68)];
     let p: number[], result: number;
     if (sub === 0) {
-      // FUN_80028750, a bounce trace from the object's middle along vector A: not used on the disc
-      this.count("op 43 collision 0 (FUN_80028750)");
+      // Crash 3 800296F8, a bounce trace from the object's middle along vector A (thrown fruit, SwiOC in 0E and 1C)
       p = [pos[0], (pos[1] + Math.trunc(ram.r32(ram.r32(obj + 8) + 0x40) / 2)) | 0, pos[2]];
-      ram.w32(obj + 0xd4, 0);
+      const vel = [0, 1, 2].map((i) => ram.r32(v + 4 * i));
+      ram.w32(obj + 0xd4, world.bounceTrace(p, vel));
       result = 32;
-      for (let i = 0; i < 3; i++) ram.w32(frame + result + 4 * i, ram.r32(v + 4 * i));
+      vel.forEach((s, i) => ram.w32(frame + result + 4 * i, s));
     } else if (sub === 1) {
       const player = ram.r32(G.player);
       if (obj === player || ram.r32(obj + 0x44) === player) world.playerGround(obj, [...pos]);
