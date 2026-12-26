@@ -22,15 +22,18 @@ Prepared at the end of the Crash 2 project. Done:
 
 - Plan step 2: the level index reads on all 42 levels (section "Level index").
 
-Not done: "Plan" from step 3 on.
+- Plan step 3: 257 functions and 45 globals named by `tools/ghidra_scripts/NameCrash3.java` (sections "Named so far", "Entry type
+  handlers", "GOOL opcodes", "Camera modes").
+
+Not done: "Plan" from step 4 on.
 
 ## Disc (checked 2026-12-26)
 
 - Image `game/Crash Bandicoot - Warped.bin` / `.cue`: one track, `MODE2/2352`, 121229 sectors (285,130,608 bytes),
   volume ID `SCUS-94244`. `SYSTEM.CNF`: `BOOT = cdrom:\SCUS_942.44;1`, `TCB = 4`, `EVENT = 16`, `STACK = 801FFFF0`.
 - 42 levels (NSD/NSF pairs): S0 `02`-`07`, `0A`-`0F`; S1 `10`-`1E`; S2 `1F`-`2A`; S3 `3A 3B 3C`.
-- Other files: `S0/WARPSCUS.BIN` (14,336 bytes, starts with RAM addresses 8006FA48...: probably code or data loaded for the
-  warp room, **unverified**; Crash 2 had nothing like it), `DRAGON/` (the Spyro demo: `SPYRO.EXE`, `WAD.WAD`, `CDEMO.STR`),
+- Other files: `S0/WARPSCUS.BIN` (14,336 bytes, code for the warp room and title levels, see "Named so far";
+  Crash 2 had nothing like it), `DRAGON/` (the Spyro demo: `SPYRO.EXE`, `WAD.WAD`, `CDEMO.STR`),
   `ZDUMMY` (padding).
 - The only streamed CD audio (7440 sectors) lies inside the Spyro demo's `CDEMO.STR`. So the game's own music and speech
   are in the NSF files, as in Crash 2.
@@ -73,70 +76,27 @@ Not done: "Plan" from step 3 on.
   table and addresses (plan step 4).
 - **What the tests say now that levels start:** `death`, `levelchange`, `pause`, `sound`, `camera`, `leftovers` and `objects`
   stop in `gamecamera.ts` placeOf: the camera paths of levels **0D, 19, 1F, 21 and 27** (all 624 of them) have no property
-  0x4B (the points) and no 0x131, which the other 2010 paths have. These levels have no WGEO either. How their camera works is
-  not known yet. Before the fix some of these tests "passed" because no level started. `spawns` runs out of memory at
+  0x4B (the points) and no 0x131, which the other 2010 paths have. These levels have no WGEO either. Their paths are a grid:
+  see "Camera modes". Before the fix some of these tests "passed" because no level started. `spawns` runs out of memory at
   level 05; cause not looked at.
 
-## Crash 2 functions found in Crash 3's program: hints
+## Named so far
 
-From `python tools/match_functions.py <Crash 2 exe> CRASH2_RE_NOTES.md extracted/SCUS_942.44`, which compares the kinds of
-instruction, not the meaning. **Only those also in "Named so far" are checked in Ghidra.** Most lie in the same order in both programs, which speaks for
-them. Score 1.00 is the same sequence of operations; a much lower score means the function changed, so read it again
-before porting. When a runner-up came close, or the function is short, treat it as a guess.
+**The list is `tools/ghidra_scripts/NameCrash3.java`** (257 functions, 45 globals): run it once from Ghidra's Script Manager, then
+save. It replaces only automatic names. Add new names there, so a rebuilt project gets them too. Tested 2026-12-26 on a
+fresh import: 302 set, 0 skipped. Run and saved in the real project 2026-12-26 (887 functions there now).
 
-| Crash 2 | Crash 3 | Score | Runner-up | Name in Crash 2 |
-|---|---|---|---|---|
-| 8001144C | 800112B8 | 1.00 | 0.20 | InitHeap |
-| 80014B44 | 80014B04 | 0.81 | 0.47 | nsd_find_entry(eid) |
-| 8001521C | 80015110 | 0.63 | 0.21 | nsf_close |
-| 80017AF8 | 80018988 | 1.00 | 0.08 | camera_matrix_finish |
-| 800186D8 | 800192F8 | 0.84 | 0.36 | text_glyph_draw |
-| 80019E5C | 8001AAC8 | 0.61 | 0.17 | zone_kill_loose_objects |
-| 8001A23C | 8001AE64 | 0.64 | 0.20 | entity_spawn_queue_run(zone, only) |
-| 8001A4A4 | 8001B0BC | 0.70 | 0.21 | gool_object_frame_model |
-| 8001A710 | 8001B328 | 0.92 | 0.30 | object_contact(a, aBox, b, bBox) |
-| 8001BFDC | 8001CA68 | 0.68 | 0.12 | gool_object_effect |
-| 8001E3DC | 8001FAC8 | 0.71 | 0.04 | angle_turn_toward |
-| 8001E780 | 8001FE98 | 0.85 | 0.38 | mat_from_angles |
-| 8001FFCC | 80021530 | 0.61 | 0.18 | zone_activate |
-| 800236DC | 800255BC | 0.65 | 0.08 | camera_anim_step(state, table, dir) |
-| 80023E60 | 80025CE8 | 0.62 | 0.13 | camera_ease |
-| 80026A08 | 80028740 | 0.63 | 0.15 | camera_path_place |
-| 80027DEC | 80028D8C | 0.77 | 0.27 | zone_find_neighbour_at |
-| 80028A28 | 80029C1C | 0.63 | 0.29 | probe_ground_follow |
-| 80028C48 | 80029E40 | 0.63 | 0.42 | probe_player_ground |
-| 80028FE0 | 8002A22C | 0.65 | 0.42 | probe_ground_light |
-| 800294B4 | 8002A728 | 0.71 | 0.27 | probe_entity_light |
-| 8002A8D0 | 8002B9A4 | 0.78 | 0.19 | solid_box_height |
-| 8002B164 | 8002C230 | 0.72 | 0.17 | collide_floor_step |
-| 8002C0F0 | 8002CEA8 | 0.80 | 0.18 | collide_move_step |
-| 8002C324 | 8002D0E8 | 0.65 | 0.16 | solid_register |
-| 8002CB1C | 8002D944 | 0.81 | 0.32 | wall_map_stamp_outline |
-| 8002CC50 | 8002DA74 | 0.74 | 0.14 | collide_object_walls_turned |
-| 8002E280 | 8002F0F8 | 0.66 | 0.19 | wall_map_resolve |
-| 8002FF54 | 80030A34 | 0.94 | 0.21 | vec_from_angles(out, length, pitch, yaw) |
-| 8002FFFC | 80030AD8 | 0.80 | 0.17 | box_slice |
-| 80030498 | 80030F88 | 0.81 | 0.25 | quad_plane_height |
-| 80030680 | 8003116C | 0.78 | 0.17 | point_in_quad |
-| 800309A8 | 8003148C | 0.84 | 0.19 | obb_world_box |
-| 800310EC | 80031BD0 | 0.80 | 0.13 | vec_outside_box |
-| 8003118C | 80031C74 | 1.00 | 0.71 | vec_distance_exact |
-| 80031298 | 80031DDC | 1.00 | 1.00 | vec_angle_xy |
-| 800312F0 | 80031E34 | 1.00 | 0.06 | angle_approach |
-| 80031340 | 80031E84 | 0.84 | 0.27 | angles_toward |
-| 8003C88C | 8003B874 | 0.98 | 0.44 | wall_map_build |
-| 8003CD0C | 8003BD18 | 1.00 | 0.60 | octree_cells_floor_average |
-| 8003D040 | 8003C04C | 0.87 | 0.58 | octree_cells_lowest_bottom |
-| 8003D3CC | 8003C3D0 | 0.95 | 0.17 | text_matrix |
-| 8003DB94 | 8003F3AC | 0.92 | 0.43 | object_draw_queue_flush |
-| 8003EAD4 | 8003F520 | 0.81 | 0.14 | points_rotate_translate |
-| 800429D0 | 80041B7C | 0.78 | 0.09 | world_water_wave |
-| 80043270 | 800422A0 | 1.00 | 0.04 | angle_cos_sin |
-| 800445B8 | 8003CE70 | 0.72 | 0.11 | obj_transform_lit |
-| 80044BB4 | 80042C58 | 0.80 | 0.03 | world_dark_vertex |
-| 80049254 | 80048120 | 1.00 | 0.16 | sprintf |
+How the names were found (2026-12-26): both programs were decompiled and aligned in link order, by instructions, constants,
+callers and callees. Low scores were then read side by side with Crash 2's code. High scores were accepted without reading
+the whole function, so **a name says which Crash 2 function it is, not that nothing changed in it**: compare before porting.
+Clearly changed by size: gool_event_step (173 to 342 instructions), gool_object_physics (871 to 1231), main_loop (392 to
+575), collide_substeps (298 to 151), camera_setup_matrices (360 to 213), collide_ceiling_scan (430 to 312).
 
-## Named so far (read in the decompiler, 2026-12-26; names not yet set in Ghidra)
+Not found yet: most assembler renderers (`model_*`, `world_dark_*`, `mat_build_*`: 80040C20 fits three of them),
+box_overlaps_box, world_water_wave (about 80041B7C) and world_dark_vertex (about 80042C58): the last two have no function start there.
+`tools/match_functions.py` is the older, simpler matcher.
+
+What was seen in the functions read first:
 
 | Address | Name | What was seen |
 |---|---|---|
@@ -156,6 +116,73 @@ before porting. When a runner-up came close, or the function is short, treat it 
 | 8001A5C8 | gool_object_init(obj, type, subtype, ...) | type through the GOOL map |
 | 80038E28 | gool_interpret | fetches from the object's +0xC0, `jr a3` at 80038EA4 through the table pointer at 1F80005C, index `ins >> 24` |
 | 8005D120 | g_goolOpcodeTable | 0x52 handlers (opcodes 0x00-0x51). 8001D16C, 8001E78C and 8002FA1C point 1F80005C at it; 8001AB64 copies 8005D120-8005D268 to the scratchpad and points there |
+| 80016234 | warp_overlay_load(level) | levels 2 and 3C: reads `WARPSCUS.BIN` to 8006EA78, compares file_checksum (80012634) with its last word, moves the heap up to 80072230 and sets VIDO's two handlers. Other levels: heap from 8006EA80, handlers 0 |
+| 80017CA8 | (unnamed) | object requests 2-0x14, most into the overlay |
+| 80028A78 | camera_update | see "Camera modes" |
+| 80028740 | camera_path_place | all zeros when the path has no points (0x4B); path length from property 0x27F |
+
+`S0/WARPSCUS.BIN` is therefore **code for the warp room and title levels**, linked at 8006EA78. The checksum computed from the
+file is the stored one (0x138266F8). It has to be loaded into the same Ghidra project, or its own, before step 7's warp room.
+
+## Entry type handlers
+
+g_entryTypes 8005BC98, 22 records of 0x1C bytes: name, a word not looked at, then five handlers (+8 to +0x18, slots 0-4).
+
+| Type | Handlers |
+|---|---|
+| NONE | 0: 800163F8, 4: 80016544 |
+| TGEO, WGEO | 2: tgeo_on_load 80018304; 2: wgeo_on_load 800182B4 |
+| SLST | 8002A97C, 8002A9DC |
+| LDAT | 1: ldat_level_start 80021084 |
+| ZDAT | 2: zdat_on_load 80021330 (each path item gets its zone and path), 3: zdat_on_unload 80021474 (zone_deactivate) |
+| CPAT | 0: camera_reset 80026038 |
+| BINF | 8002D8E0, 8002D93C |
+| OPAT | gool_objects_init 8002049C, 1: gool_level_id_set 80020638, gool_objects_free 800205F4 |
+| GOOL | 2: 80019624 |
+| ADIO, MIDI | sound_system_init 8003315C, 80033238; music_init 80034B8C, 800351EC |
+| PBAK | 80030780, 80030794 |
+| VIDO | 1: 8006F64C, 4: 8006F780, in the overlay, set by warp_overlay_load |
+
+## GOOL opcodes
+
+All 0x4F handlers of Crash 2 were compared with Crash 3's by instruction. 0x00-0x4E keep their meaning in the interpreter; the
+functions they call (gool_op_misc, gool_op_vector, gool_op_collision, gool_event_step...) are not all read and some did change.
+
+- 0x4A-0x4D call the overlay (8006F280, 8006F514, 8006ECF4, 8006F21C), so they only work in levels 2 and 3C.
+- **0x4F** gool_op_waves_height 800388C8: `push(waves_height_at(B, A))`. 800450D4 gives the height of the water at a point (x, z of
+  B) from a grid of 0x400-unit triangles, and writes the slope (a unit vector, x.12) to A when A is not null.
+- **0x50** gool_op_vector_angles 800389C8: A[0] = 0x400 - atan2(B.y, |B.xz|), A[1] = atan2(B.x, B.z), A[2] = 0. (B a vector;
+  the order of atan2's arguments is as the calls pass them to 8004F794.)
+- **0x51** (80039C78, inside gool_interpret): a shaded, half transparent line (packet 0x52, then draw mode 0xE1000A20) between two
+  world points A and B, through the camera at 80065CB0. Colours: bytes at the object frame's +0x28/2A/2C and +0x34/36/38; depth from
+  its +0x118. Nothing is drawn when a point is behind the camera limit.
+- Which register each operand of 0x51 reads (`s0`) was read from the machine code only.
+
+## Camera modes
+
+camera_update 80028A78 (Crash 2's modes were numbers; most are now single bits). Property 0x29 of a path gives the mode; the
+counts are over all 2634 paths of the disc.
+
+| Mode | Function | Paths |
+|---|---|---|
+| 1 | camera_mode0 800247DC | 734 |
+| 2 | camera_mode2_auto 80024918 | 346 |
+| 4 | camera_mode3 8002444C | 287 |
+| 8 | camera_mode4 800233DC | 6 |
+| 0x80 | camera_mode8 800246A0 | 36 |
+| 0x200 | camera_mode_200 80023EBC | 586 |
+| 0x400 | camera_mode_400 80023A94 | 10 |
+| 0x800 | camera_mode_800 80024124 | 5 |
+| 0x1000 | camera_mode_1000_grid 80022EB4 | 624 |
+
+- Follow mode g_cameraFollowMode 8005C634: 0x10 normal (Crash 2's 5), 0x20 camera_follow6, 0x40 camera_follow7, 0x100
+  camera_follow9.
+- **Property 0x27F is the number of points** (all 2010 paths with points have the same count in both).
+- **The grid (levels 0D, 19, 1F, 21, 27, every path):** no points. Property 0x309, 8 words: cell size x, z (4000, 8000), cells in x, z,
+  this path's block in x, its row in z, origin x, z. The camera looks at the object at 8005C640: cell = ((position >> 8) - origin) / size,
+  block = cell x / the path's count (17, or 12 in 1F). It moves at most one block and row per frame, through
+  camera_grid_find_path 80023170, which looks for the neighbour in the links (0x109).
+- camera_mode_800 also puts the camera at that object's place and angles after choosing the path.
 
 ## Expected differences from Crash 2 (from general knowledge of the game; all unverified)
 
@@ -171,11 +198,10 @@ before porting. When a runner-up came close, or the function is short, treat it 
 
 1. **Set up**: done 2026-12-26.
 2. **Level index**: done 2026-12-26.
-3. **Name the program**: check the hint table in Ghidra, walk `main` and `main_loop`, the entry type handlers, the GOOL
-   interpreter and its opcode table. Keep a "Named so far" table here as in the Crash 2 notes.
+3. **Name the program**: done 2026-12-26 (`NameCrash3.java`).
 4. **Move the addresses**: about 350 lines in `engine/src` name Crash 2 addresses, most in `gool/runtime.ts`, then `gool/physics.ts`,
    `player.ts`, `effects.ts`, `objmesh.ts`, `gool/collision.ts`. Consider gathering them in one file while doing it.
-5. **GOOL**: opcodes 0x4F-0x51 and changes in the others; the disassembler, then the interpreter on every level.
+5. **GOOL**: opcodes 0x4F-0x51 (read, see "GOOL opcodes") and changes in the others; the disassembler, then the interpreter on every level.
 6. **See it**: worlds, zones, camera, then the new model format, then sprites and text.
 7. **Play it**: physics, collision, solids, spawning, deaths, level changes; then sound, memory card, warp room, HUD, pause.
 8. **New ways to play**, one at a time, with the levels that use them.
@@ -197,6 +223,7 @@ line); it found 885 functions, 0x43BC1 bytes of code in them, and `gp` = 8006087
   2026-12-26 and refuses to run on another game's program without arguments. Tested on a throwaway project: 82 handlers,
   gool_interpret 3648 bytes, 79 cases shown. The decompiler still drops some blocks as unreachable: read those handlers as
   machine code. Run in the real project 2026-12-26.
+- `NameCrash3.java` sets the known names; see "Named so far".
 - The GhidraMCP connection works on this project (checked 2026-12-26).
 - **In a session:** the GhidraMCP tools work on whichever program is open in Ghidra's CodeBrowser. Call `get_program_info`
   first: it must say `SCUS_942.44`, not one of the earlier games.
