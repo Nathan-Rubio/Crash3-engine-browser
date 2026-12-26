@@ -88,6 +88,8 @@ export class ObjectPhysics {
   input(): void {
     const ram = this.rt.ram;
     const n = ram.r32(P.padCount);
+    // the stick's place: a pad that isn't connected leaves the one before it (the game's registers keep them)
+    let x = 0, y = 0;
     for (let i = 0; i < n; i++) {
       const p = P.pads + PAD_SIZE * i;
       const w = (f: number, v: number) => ram.w32(p + f, v);
@@ -100,6 +102,7 @@ export class ObjectPhysics {
         const type = ram.u8at(p + PAD.type);
         if (type === 0x53 || type === 0x73) this.rt.count("pad: analog stick (800158E0)");
         // a digital pad (or an analog one read as digital here): no stick, held = the buttons, bytes swapped
+        x = y = 0;
         w(PAD.magnitude, 0);
         w(PAD.dir, 8);
         const raw = ram.u16(p + PAD.raw);
@@ -116,13 +119,12 @@ export class ObjectPhysics {
       if ((!(mask & 0x10000) && ram.r32((0x8006087c | 0)) === 0) || (ram.u8at(p + PAD.status) !== 0 && ram.r32(P.demoMode) === 0)) {
         w(PAD.magnitude, 0);
         w(PAD.dir, 8);
-        w(PAD.held, r(PAD.held) & 0xffff0f17);
+        w(PAD.held, r(PAD.held) & 0xffff0f13);
       }
       // up wins over down, left over right
       if (r(PAD.held) & 0x1000) w(PAD.held, r(PAD.held) & ~0x4000);
       if (r(PAD.held) & 0x8000) w(PAD.held, r(PAD.held) & ~0x2000);
       const dpad = (r(PAD.held) & 0xf000) >>> 12;
-      let x = 0, y = 0;
       if (dpad === 0) {
         // the stick's direction sets the D-pad bits
         const bits = [0x1000, 0x3000, 0x2000, 0x6000, 0x4000, 0xc000, 0x8000, 0x9000][r(PAD.dir)];
@@ -382,8 +384,8 @@ export class ObjectPhysics {
       }
     }
     if (r(0xac) & 0x20) {
-      // gravity
-      const vy = r(0x88) + this.dt() * -4000;
+      // gravity: dt * 0x3E8000 / 0x3FC (Crash 2's is dt * 4000)
+      const vy = r(0x88) - this.perFrame(0x3e8000);
       w(0x88, vy < -0x2ee000 ? -0x2ee000 : vy);
     }
     if (r(0xac) & 0x10 && player && !this.far(obj, obj + 0x60, player + 0x60, ram.r32(0x8006921c | 0), ram.r32(0x80069220 | 0), ram.r32(0x80069224 | 0))) {
@@ -438,9 +440,12 @@ export class ObjectPhysics {
       w(0x104, s < 0 ? 0 : s);
     };
     if (ram.r32((0x80065c0c | 0)) === 8) {
-      // no direction held
-      if (!(r(0xa8) & 0x2000000) && t !== 0x8005c428 && t !== 0x8005c4d0) slowDown(tbl(4));
-      else setScale(0x100);
+      // no direction held: the speed is kept whole and runs down (8001EEF4; the rate is divided before dt here)
+      setScale(0x100);
+      if (!(r(0xa8) & 0x2000000) && t !== 0x8005c428 && t !== 0x8005c4d0) {
+        const s = r(0x104) - Math.imul(div1020(tbl(4)), this.dt());
+        w(0x104, s < 0 ? 0 : s);
+      }
       return;
     }
     const want = (ram.r32(P.steerYaw) + ram.r32((0x80065c04 | 0))) & 0xfff;
@@ -650,16 +655,16 @@ export class ObjectPhysics {
         rt.count(`gool_object_transform: matrix builder ${builder.toString(16)} (draw kind ${draw})`);
         return;
     }
-    // 8004408C: the scale, an unsigned product >> 12 (so a mirrored object's word keeps high bits, which reach m12
-    // and m23 through the packed matrix the diagonal is multiplied in as)
+    // 8003E7D4: the scale, the low word of the product >> 12 with its sign (Crash 2 shifted it unsigned). The matrix
+    // takes the low 16 bits of each, so a mirrored object's sign stays out of m12 and m23.
     const s = [0, 1, 2].map((a) => {
       const v = ram.r32(obj + 0x78 + 4 * a);
-      return header ? Math.imul(ram.r32(header + 4 * a), v) >>> 12 : v >>> 0;
+      return header ? Math.imul(ram.r32(header + 4 * a), v) >> 12 : v;
     });
     for (let a = 0; a < 3; a++) ram.w32(data + 0x14 + 4 * a, s[a]);
-    if ((s[0] | s[1] | s[2]) !== 0x1000) {
-      const lo = (v: number) => (v << 16) >> 16, hi = (v: number) => v >> 16;
-      m = mul(m, [[lo(s[0]), hi(s[0]), 0], [0, lo(s[1]), hi(s[1])], [0, 0, lo(s[2])]]);
+    if (((s[0] & 0xffff) | (s[1] & 0xffff) | s[2]) !== 0x1000) {
+      const lo = (v: number) => (v << 16) >> 16;
+      m = mul(m, [[lo(s[0]), 0, 0], [0, lo(s[1]), 0], [0, 0, lo(s[2])]]);
     }
     const pack = (a: number, b: number) => ((a & 0xffff) | (b << 16)) | 0;
     ram.w32(data, pack(m[0][0], m[0][1]));

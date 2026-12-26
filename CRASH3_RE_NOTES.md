@@ -44,7 +44,10 @@ Prepared at the end of the Crash 2 project. Done:
   pauses (section "Playing"). Seen in the browser in 02 0A 0C 0E 10 12 14 1B 26. Saving and loading work (section
   "Memory card"). Left of step 7: the open points at the end of that section.
 
-Not done: the rest of steps 7 and 8, and the plan from step 9 on.
+- Plan step 9, demos: the title's seven demos play as in the original, to the same last frame, place and state
+  (section "The demos, beside the real game").
+
+Not done: the rest of steps 7 and 8, and the plan after step 9.
 
 ## Disc (checked 2026-12-26)
 
@@ -371,6 +374,9 @@ draws in one of four orders by the camera's yaw, ours makes every cell and uses 
 - Render modes (obj+0x121, else 80067A1C): 6 plain, 8 dark zones and moving light, 10 in water, 14 and 30 with a reflection in
   water, 18 and 22 cut at a height, 26. The zone's default is 6, 10 under flag 1 with property 0x186, 8 under 0x8800004.
   Modes 18, 22 and 30 come up in none of the tests, so they are unseen.
+- **Animated textures** run on a clock in the draw record (word 6, gool_object_render 8001B7A0): obj+0xE4 when obj+0xAC has
+  0x100000, else g_gameTimer. A crate's kind is a still picture of one animated texture, picked by obj+0xE4; on the game's
+  timer nearly every crate kept changing.
 - In screen space a model is at 16 times the projection distance and 16 times the size; the engine draws it at 1/16.
 
 ## Addresses moved (2026-12-26)
@@ -457,12 +463,38 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
   placeholder. The shadow objects are at 800690C4 and 800691E0, the owners' draw records at 80060A98 / 80060A9C. The table 8005C230
   is the flash setup by emitter kind (record word 10).
 - **Tests:** pass: camera collide collision death fade gool leftovers levelchange levels music objects pause physics flight race scenery slst
-  spawns streams touch turned waves. Fail: `soundends` (the spin's sound spn0A stops after about 14 frames in 12 and 1E; not known whether
+  spawns streams surface touch turned waves card demo. Fail: `soundends` (the spin's sound spn0A stops after about 14 frames in 12 and 1E; not known whether
   Crash 3's script does that, and the test finds no spins in 11), `sound` (28, 3A, 3B: no music; the test may read a Crash 2 offset),
   `effects` (title without stars in the test), `entities` (a camera item in 0D). Written for Crash 2's levels and not moved over:
-  credits demo disc gooldis goolformat ground jetpack looks mud snowgo.
-- **Open:** opcode 0x43 sub 0; nothing here compared with
-  the real game in DuckStation.
+  credits disc gooldis goolformat ground jetpack looks mud snowgo.
+- **Open:** opcode 0x43 sub 0. Compared with the real game: only what the demos show (next section).
+
+## The demos, beside the real game (2026-12-26, `tools/duckstation/`, `test/demo.ts`)
+
+All seven demos (order in the title: 19 06 18 11 0B 0E 13) were recorded from DuckStation and from our engine
+(`engine/tools/dumpframes.ts`) and compared, every object in every frame. All have the same number of frames, and Crash
+ends at the same place in the same state. `test/demo.ts` checks that. What was wrong and is fixed (all of it also in
+ordinary play, except the seeds):
+- Gravity (8001E78C): 0x3E8000 a second through the rounding of the other speeds, not 4000 a tick.
+- Walking with no direction held (8001EEF4): the speed runs down by the table's word 4.
+- demo_seed (8003079C): the random seeds and the checkpoint counters at a demo's start.
+- main_loop 80011AD8 clears the low two bits of the camera matrix once the world has drawn, before scripts use it.
+- The camera's two look states (8005C6BC, 8005C6D4) are never reset: a level starts with those of the level before
+  (`LevelCarry.looks`). `dumpframes.ts` takes them as an argument: 18 needs 1,1; 11 and 0B 1,0; 13 0,1.
+- Object matrix (8003E7D4): a mirrored object's scale keeps its sign (Crash 2 shifted it unsigned, which leaked into
+  the matrix). It turned the mines' boxes in 0E by half a degree.
+- pad_update 80015798: the mask with the pad off is 0xFFFF0F13; a second pad that isn't connected keeps the first's stick.
+
+Differences left. Traced to memory the scripts read without setting it, which holds what was there before:
+- 0E: Aku Aku's angle (DoctC +0x1A8), and the bubbles that start from him.
+- 0B, 18: flag 0x1000000 of +0xA8 from PartC's +0xE0. 11: one random number taken a frame earlier (ChoOC).
+- 13, 19: for the first frame the camera follows an object left from the title (8005C640). Given the same camera, 19 loses more
+  than half of its differences. In 13 the camera object (BarOC subtype 6, state 2) also eases from three unset values
+  (+0x140, +0x14C, +0x158). It agrees with the original by frame 300; later sparks and shots differ by random numbers.
+Not traced one by one: the rest in 19 (fruit a frame behind until collected, mines up to 12 units off).
+Harmless: DispC +0x64, the vibration words g[112] and g[113].
+
+Not covered: sound, the picture itself, and all that the demos don't show (bosses, motorbikes, the tiger, menus).
 
 ## Memory card (2026-12-26, `gool/cardmanager.ts`)
 
@@ -512,7 +544,7 @@ The manager is in `WARPSCUS.BIN` at 8006F9B8-80072094. It is Crash 2's, grown; w
 6. **See it**: done 2026-12-26. What looked wrong then is explained: see "Level 28 and the white blocks of 10".
 7. **Play it**: physics, collision, solids, spawning, deaths, level changes; then sound, memory card, warp room, HUD, pause.
 8. **New ways to play**, one at a time, with the levels that use them.
-9. **Demos**: Crash 3 has 7 PBAK entries, so the frame by frame comparison works here too. Do it as soon as levels run, not
+9. **Demos**: done 2026-12-26 (section "The demos, beside the real game"). Crash 3 has 7 PBAK entries, so the frame by frame comparison works here too. Do it as soon as levels run, not
    at the end: in Crash 2 it found faults in ordinary play that had been there for weeks.
 
 ## Setting up Ghidra

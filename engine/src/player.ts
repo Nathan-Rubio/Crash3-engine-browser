@@ -168,6 +168,7 @@ export class Player {
       const record = header + SPAWNS + index * SPAWN_SIZE;
       const zoneEid = ram.r32(record) >>> 0;
       // camera_set_path eases from the angles g_cameraRot (80060800) the level before left
+      if (this.carry?.looks) this.camera.looks = this.carry.looks;
       if (this.carry) for (let a = 0; a < 3; a++) this.camera.rotation[a] = ram.r32((0x80065cfc + 4 * a) | 0);
       if (!this.camera.start(zoneEid, ram.r32(record + 4), progress)) this.camera.restart();
       // the load outlasts the camera's blend from the level before
@@ -215,7 +216,9 @@ export class Player {
   levelChange(): { level: number; carry: LevelCarry } | null {
     const request = this.rt.levelRequest();
     if (!request) return null;
-    return { level: request.level, carry: this.rt.leaveLevel(request.level, request.reload) };
+    const carry = this.rt.leaveLevel(request.level, request.reload);
+    carry.looks = this.camera?.looks;
+    return { level: request.level, carry };
   }
 
   private zone(eid: number): number {

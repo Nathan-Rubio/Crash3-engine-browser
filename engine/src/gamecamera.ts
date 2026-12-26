@@ -19,6 +19,7 @@ import { crash2 } from "./addr.ts";
 import { entryName, type Nsf } from "./nsf.ts";
 import { propertyCount, propertyFind, propertyGet, propertyInt, propertyList, type PropertyList } from "./entity.ts";
 import { isqrt, type Trig } from "./trig.ts";
+import type { Look } from "./gool/runtime.ts";
 import type { EffectSettings } from "./effects.ts";
 
 export interface Item {
@@ -263,9 +264,10 @@ export class GameCamera {
   /**
    * The two look states (8005BA28 and 8005BA40): [0] Crash going right (0) or left (1), [1] away from the camera (0)
    * or toward it (1); `on` is the state in force, `next` the wanted one, `wait` a counter and `blend` its three
-   * animation words (8005BA34 / 8005BA4C: 0..0x400, how much of the second distances the camera uses).
+   * animation words (8005BA34 / 8005BA4C: 0..0x400, how much of the second distances the camera uses). Nothing in the
+   * game resets them (Crash 3 8005C6BC and 8005C6D4): a level starts with those of the level before (LevelCarry).
    */
-  private readonly looks = [0, 1].map(() => ({ on: 0, next: 0, wait: 0, blend: [0, 0, 0] }));
+  looks: Look[] = [0, 1].map(() => ({ on: 0, next: 0, wait: 0, blend: [0, 0, 0] }));
   private lookWay = 0; // 8005B9BC: the directions Crash's yaw gave last frame
   private lookHeld = 0; // 8005B9C0: for how many frames, up to 15
   /** Crash 3 8005C634: the follow mode, 0x10 normally; gates of types 3, 1 and 5 start 0x20, 0x40 and 0x100 (800281F8). */

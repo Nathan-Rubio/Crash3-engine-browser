@@ -1193,6 +1193,7 @@ export class WorldView {
     }
     gl.uniform4f(u.uFlash, flash[0] / 255, flash[1] / 255, flash[2] / 255, flash[3]);
     gl.uniform1i(u.uFlip, Number(d.mirrored !== reflections));
+    gl.uniform1ui(u.uTimer, (d.clock ?? this.timer) >>> 0);
     gl.uniform1i(u.uKind, d.light ? d.kind : d.kind === FAR_KIND && !d.quads ? FAR_KIND : 0);
     gl.uniform1i(u.uForce, d.quads ? 0 : forcedBlend(d.kind));
     gl.uniform4i(u.uSplit, d.water?.[0] ?? 0, d.water?.[1] ?? 0, d.water?.[2] ?? 0, d.water?.[3] ?? 0);
@@ -1239,6 +1240,7 @@ export class WorldView {
       this.objectMeshes.delete(key);
     }
     gl.uniform1i(u.uModel, 0);
+    gl.uniform1ui(u.uTimer, this.timer >>> 0);
     gl.uniform1i(u.uFlip, 0);
     gl.uniform1i(u.uKind, 0);
     gl.uniform1i(u.uForce, 0);

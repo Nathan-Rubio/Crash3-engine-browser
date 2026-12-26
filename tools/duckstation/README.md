@@ -12,8 +12,8 @@ demos, some of them in ordinary play too, that reading the code had missed. The 
 2. Start it as a background job: `duckstation-qt-x64-ReleaseLTCG.exe -batch "<path to the .cue>"`. Attaching pauses the
    game; it runs only while a script lets it. Stop it by its own job ID when done.
 
-**Use.** Python 3, no packages. Fill in the game's addresses in `games.py` first (Crash 2's are there; Crash 3's are not
-known yet).
+**Use.** Python 3, no packages. The addresses of both games are in `games.py`; use `crash3` where the examples say
+`crash2`. The recorder stays attached until it has what it asked for; attach it before the title starts its first demo.
 
     python record.py crash2 <real folder> --demos 7              the title's demos (leave the title alone)
     python record.py crash2 <real folder> --level 3C --frames 300 --press 3C:200:start

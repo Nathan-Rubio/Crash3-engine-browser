@@ -1,4 +1,4 @@
-"""Each game's addresses for the comparison scripts. Crash 3's are filled in as they are found (None = not known yet)."""
+"""Each game's addresses for the comparison scripts (None = not known yet)."""
 
 # read: the RAM window with the game's globals, copied every frame. pool: count and size of the objects, the player's
 # object. lists: the first object-list head (+4: first object), eight of them, 8 bytes apart. off: field offsets.
@@ -21,12 +21,22 @@ CRASH2 = dict(
            (0x80060944, 0x80060948), (0x800607F4, 0x8006080C), (0x80060914, 0x80060918), (0x80060930, 0x8006093C)],
 )
 
-# The same fields for SCUS_942.44. Nothing here is known yet; don't copy Crash 2's numbers without checking them.
+# The same fields for SCUS_942.44 (names in tools/ghidra_scripts/NameCrash3.java, the engine's tables in runtime.ts).
 CRASH3 = dict(
     exe="SCUS_942.44",
-    pad_update=None, pad_raw=None, level=None, pool_ptr=None, player_ptr=None, lists=None, globals=None,
-    script_globals=None, demo_mode=None, pool_count=None, obj_size=None, player_size=None, off=None, fields=None,
-    watch=None,
+    pad_update=0x80015798,
+    pad_raw=0x80065BCC,
+    level=0x80060ABC,
+    pool_ptr=0x80068E9C, player_ptr=0x80068E98, lists=0x80068EA0,
+    globals=(0x80058000, 0x18000),
+    script_globals=0x80068EF8,
+    demo_mode=0x8006909C,
+    pool_count=0x60, obj_size=0x23C, player_size=0x33C,
+    off=dict(script=0x14, state=0x1C, next=0x48, child=0x4C, pos=0x60, subtype=0xB4, entity=0xB8),
+    fields=[0x1C] + list(range(0x60, 0xB0, 4)) + [0x100, 0x108],
+    # the scripts' globals, the two random seeds, camera and zone
+    watch=[(0x80068EE8, 0x80069224), (0x800609D4, 0x800609DC), (0x80060A2C, 0x80060A34), (0x80065CF0, 0x80065D08),
+           (0x80065D5C, 0x80065D60)],
 )
 
 GAMES = dict(crash2=CRASH2, crash3=CRASH3)

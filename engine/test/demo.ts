@@ -1,11 +1,11 @@
-// The title's demos (demo_start 8002FDCC, the pad routine 800158E0): every level with a recording (a PBAK entry).
+// The title's demos (demo_start 800308B8, pad_update 80015798): every level with a recording (a PBAK entry).
 //   node test/demo.ts <extracted folder> [level hex ids...]
 // Opens each one as the title does (level 3C asks for it with g_gameMode 0x600) and lets it play. Checks:
-// - the demo starts (8006CD14 = 2, the caption in g[76]) and Crash moves; no script faults
+// - the demo starts (8006909C = 2, the caption in g[76]) and Crash moves; no script faults
 // - it plays as in the original: the same number of frames, Crash dying at the same frame and ending at the same place
 //   (REAL, read from the running game in DuckStation)
 // - the caption then asks for the title (level 3C) with g_gameMode 0x600
-// - the title fades in again after it (8006CD18 above 0)
+// - the title fades in again after it (800690A0 above 0)
 // - a button on the real pad ends the demo early, the same way
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -36,18 +36,18 @@ const walk = (d: string) => {
 };
 walk(dir);
 /**
- * What the original does in each demo, read from its memory each frame (at pad_update 800158E0) in DuckStation: frames
+ * What the original does in each demo, read from its memory each frame (at pad_update 80015798) in DuckStation: frames
  * played, the frame g_updateMask loses the camera (Crash's death; 0 = he lives), and Crash's place (obj+0x60..0x68) and
- * state (+0x1C) on the last frame. Five of the seven recordings end with Crash dying.
+ * state (+0x1C) on the last frame.
  */
 const REAL: Record<string, { frames: number; death: number; end: [number, number, number]; state: number }> = {
-  "09": { frames: 598, death: 547, end: [-274432, 2, -108544], state: 58 },
-  "0E": { frames: 1098, death: 1027, end: [17614848, 2432955, 32868352], state: 54 },
-  "12": { frames: 1104, death: 1036, end: [8064512, -73105, 29999104], state: 91 },
-  "1D": { frames: 1119, death: 0, end: [16668360, 1710777, 32426868], state: 111 },
-  "1E": { frames: 640, death: 618, end: [9650176, -1266477, 37441536], state: 51 },
-  "21": { frames: 869, death: 0, end: [15048185, 819200, 47636228], state: 102 },
-  "23": { frames: 788, death: 755, end: [7055088, 701266, 20136880], state: 56 },
+  "06": { frames: 767, death: 705, end: [49151, 7970, 233727], state: 141 },
+  "0B": { frames: 1220, death: 0, end: [14662144, 1196328, 86503168], state: 124 },
+  "0E": { frames: 1048, death: 1008, end: [4956160, -7266736, 2764544], state: 18 },
+  "11": { frames: 1061, death: 0, end: [24820240, 4794041, 47392768], state: 156 },
+  "13": { frames: 614, death: 0, end: [7499274, 3380716, 1190404], state: 40 },
+  "18": { frames: 839, death: 767, end: [9916832, 637696, 62632992], state: 69 },
+  "19": { frames: 1074, death: 0, end: [56786149, -1395257, 27070231], state: 64 },
 };
 const GAME_MODE = 0x80068f3c | 0, DEMO = 0x8006909c | 0, CAPTION = 0x80069028 | 0;
 

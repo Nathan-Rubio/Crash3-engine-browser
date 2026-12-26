@@ -114,7 +114,11 @@ const KEEP_START = EXE_BASE, KEEP_END = 0x80200000 | 0;
 export interface LevelCarry {
   memory: Uint8Array;
   reload: boolean;
+  /** The camera's two look states (GameCamera.looks), which the game never resets. */
+  looks?: Look[];
 }
+/** One look state (Crash 3 8005C6BC and 8005C6D4). */
+export interface Look { on: number; next: number; wait: number; blend: number[] }
 /** Demo playback: 8006CD14 0 none, 2 playing, 3 waiting (the pad reads nothing), 4 ending. */
 const DEMO = {
   // the PBAK item after its checkpoint record: clock, box (6 words), the first dt, the records
@@ -1419,8 +1423,8 @@ export class GoolRuntime {
   }
 
   /**
-   * demo_start (8002FDCC), from main_loop once there is a player: the recording's item at 8005F3D8, the blinking
-   * caption (DispC subtype 8, at 0, 0x6400, which keeps itself in g[76] 8006CCA0), then FUN_8002FCF8: mode 2, the
+   * demo_start (Crash 3 800308B8), from main_loop once there is a player: the recording's item at 8005F3D8, the blinking
+   * caption (DispC subtype 8, at 0, 0x6400, which keeps itself in g[76]), then demo_begin (Crash 3 800307F4): mode 2, the
    * read position 8005F374 at the first record, 8005F220 = its random seed, g_gameTimer, the clock, the player's box
    * and the checkpoint record (at +0x10) it was recorded from.
    * The item: records (+0), seed (+4), level (+8), g_gameTimer (+0xC), checkpoint record (+0x10, 0xC6C bytes in
@@ -1448,8 +1452,13 @@ export class GoolRuntime {
     for (let i = 0; i < 6; i++) ram.w32(data + 0x30 + 4 * i, ram.r32(base + DEMO.box + 4 * i));
     ram.w32(CK.override, -1);
     this.checkpointRestore(base + 0x10);
-    ram.w32(CK.deathsInRow, 0);
-    ram.w32(0x80068f78 | 0, 0);
+    // demo_seed (Crash 3 8003079C): the scripts' random numbers and what they read of earlier play are always the same
+    ram.w32(G.rand, 0x3039);
+    ram.w32(G.rand + 4, 0xbaec2);
+    ram.w32(CK.restores, 0x100);
+    ram.w32(0x80069178 | 0, 0x1f);
+    for (const a of [CK.restoresHere, CK.deathsInRow, 0x80068f78, CK.checkpointDeaths]) ram.w32(a | 0, 0);
+    ram.w32(CK.checkpointNumber, -1);
   }
 
   /**

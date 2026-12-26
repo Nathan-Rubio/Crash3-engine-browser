@@ -37,6 +37,11 @@ export interface ObjectDraw {
   /** The flash colour (0-255 each) and how far vertex colours go toward it (obj+0x26 / 4096). */
   flash: [number, number, number, number];
   /**
+   * What the model's animated textures run on (record word 6, gool_object_render 8001B7A0): obj+0xE4 with flag 0x100000
+   * of obj+0xAC, else g_gameTimer. A crate's kind is a still picture of such a texture. Sprites and text have none.
+   */
+  clock?: number;
+  /**
    * More flash by depth, in zones whose world fades to black in the distance (zone flag 0x20; depthFade). Null: none.
    */
   fade?: DepthFade | null;
@@ -403,12 +408,13 @@ export function objectDraws(ram: Ram, nsf: Nsf, drawn: number[], count: (what: s
       for (let i = 0; i < 12; i++) matrix[i] /= SCREEN_DEPTH;
       matrix.set([ram.r32(obj + 0x60) >> 8, (ram.r32(obj + 0x64) >> 8) * 1.6, 0, 1], 12);
     }
+    const clock = ram.r32(ram.r32(obj + 0xac) & 0x100000 ? obj + 0xe4 : G.gameTimer);
     const amount = ram.s16(obj + 0x26);
     let flash: [number, number, number, number] = [ram.u8at(obj + 0x3a), ram.u8at(obj + 0x3c), ram.u8at(obj + 0x3e), amount / 4096];
     // prep 8003E370: the zone renderer's flash (800676DC, world_render_mode_from_zone 80021E94), where the object has none
     if (mode !== family && !amount) {
       const flags = ram.r32(0x80067a28 | 0);
-      if (flags & 0x8000000) flash = waveFlash(ram, obj, ram.r32(obj + 0xac) & 0x100000 ? ram.r32(obj + 0xe4) : ram.r32(G.gameTimer));
+      if (flags & 0x8000000) flash = waveFlash(ram, obj, clock);
       else if (flags & 0x800004) flash = [0, 0, 0, darkAmount(ram, obj, 0) / 4096];
     }
     if (kind === FAR_KIND) flash[3] = 0; // 8003D0E4
@@ -451,6 +457,7 @@ export function objectDraws(ram: Ram, nsf: Nsf, drawn: number[], count: (what: s
       next: ni === fi ? null : svtx.items[ni],
       matrix,
       flash,
+      clock,
       fade,
       mirrored: ram.r32(obj + 0x78) < 0,
       mode,

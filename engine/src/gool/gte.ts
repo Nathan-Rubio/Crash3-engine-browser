@@ -80,7 +80,12 @@ export function cameraMatrix(ram: Ram, t: Trig12): number[][] {
   let m = [[cr, -sr, 0], [sr, cr, 0], [0, 0, 0x1000]].map((r) => r.map(s16));
   m = gteMulMatrix(m, [[0x1000, 0, 0], [0, cp, s16(-sp)], [0, sp, cp]]);
   m = gteMulMatrix(m, [[cy, 0, sy], [0, 0x1000, 0], [s16(-sy), 0, cy]]);
-  return [m[0], m[1].map((v) => s16(Math.floor((v * -5) / 8))), m[2].map((v) => s16(-v))];
+  m = [m[0], m[1].map((v) => s16(Math.floor((v * -5) / 8))), m[2].map((v) => s16(-v))];
+  // Crash 3's main_loop (80011B00) clears the low two bits of every element before it draws the world, and the scripts
+  // and objects that run after it read the matrix that way
+  const zone = ram.r32(0x80065d5c | 0);
+  if (!(ram.r32(0x80068f1c | 0) & 1) || !zone || !ram.r32(ram.r32(zone + 0x10))) return m;
+  return m.map((row) => row.map((v) => v & ~3));
 }
 
 /** A world position (x.8, as obj+0x60) relative to g_cameraPos (800607F4), as the 16-bit vector the GTE gets. */
