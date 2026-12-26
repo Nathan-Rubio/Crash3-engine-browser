@@ -1,0 +1,33 @@
+# Game data never goes in this repository: disc images, extracted files, the executable, saves, Ghidra projects
+game/
+extracted/
+gool_listings/
+renders/
+saves/
+recordings/
+*.first
+*.bin
+*.BIN
+*.cue
+*.iso
+*.img
+*.7z
+*.NSF
+*.NSD
+*.nsf
+*.nsd
+*.WAD
+*.mcd
+*.mcr
+SCUS_*
+*.gool
+*.wav
+*.gpr
+*.rep/
+
+# Build output and local files
+node_modules/
+dist/
+__pycache__/
+*.log
+.env*

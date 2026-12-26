@@ -1,0 +1,20 @@
+node_modules/
+dist/
+*.log
+.env*
+
+# Game data never goes in this repository
+*.NSF
+*.NSD
+*.nsf
+*.nsd
+*.bin
+*.cue
+*.mcd
+*.WAD
+SCUS_*
+extracted/
+# decompiled GOOL scripts are derived from game data
+*.gool
+# audio rendered from game data (test/sound.ts --wav)
+*.wav

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>crash3-engine</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>crash3-engine</h1>
+      <label>Whole folder <input id="folder" type="file" webkitdirectory multiple /></label>
+      <label>Or pick files <input id="files" type="file" accept=".nsf,.nsd" multiple /></label>
+      <label>Memory card <input id="cardFile" type="file" accept=".mcd,.mcr,.mc,.srm,.bin" /></label>
+      <button id="cardSave" type="button">Save card file</button>
+      <span id="status">Whole folder: select "extracted" itself and confirm (the dialog hides files, so it looks empty). Pick files: select the NSF and NSD of each level. Everything is read locally.</span>
+    </header>
+    <main>
+      <nav id="levels"></nav>
+      <div id="level">
+        <div id="bar">
+          <button id="tab3d" aria-pressed="true">3D view</button>
+          <button id="tabEntries" aria-pressed="false">Entries</button>
+          <button id="tabScripts" aria-pressed="false">Scripts</button>
+          <label><input id="textured" type="checkbox" checked /> Textures</label>
+          <label><input id="effects" type="checkbox" checked /> Fog and light</label>
+          <label><input id="objects" type="checkbox" checked /> Objects</label>
+          <label><input id="sound" type="checkbox" checked /> Sound</label>
+          <select id="jetpack" aria-label="Jetpack controls">
+            <option value="direct">Jetpack: normal</option>
+            <option value="flight">Jetpack: original (inverted)</option>
+          </select>
+          <select id="camera" aria-label="Camera">
+            <option value="game">Game camera</option>
+            <option value="orbit">Orbit camera</option>
+            <option value="free">Free camera</option>
+          </select>
+          <button id="reset">Back to start</button>
+          <span id="help"></span>
+        </div>
+        <canvas id="view"></canvas>
+        <section id="detail" hidden></section>
+        <section id="scripts" hidden>
+          <div id="scriptBar">
+            <select id="scriptEntry" aria-label="GOOL entry"></select>
+            <span id="scriptInfo"></span>
+          </div>
+          <pre id="scriptText"></pre>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
