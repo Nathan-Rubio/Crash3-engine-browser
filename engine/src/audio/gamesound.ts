@@ -30,22 +30,22 @@ const NONE = 0x6396347f;
 /** The RAM globals the sound code shares with the rest of the game. */
 export const SND = {
   /** The options' sound effect and music volumes (0x100 = full) and mono (≠ 0: no panning). */
-  effectsOption: 0x8006cbf8 | 0,
-  musicOption: 0x8006cbfc | 0,
-  mono: 0x8006cbf4 | 0,
+  effectsOption: 0x80068f80 | 0,
+  musicOption: 0x80068f84 | 0,
+  mono: 0x80068f7c | 0,
   /** Every voice's pitch × this >> 12 (0x1000, or 0x1016 on some consoles: the system init at 80015770). */
-  pitchScale: 0x8006cd2c | 0,
+  pitchScale: 0x800690b4 | 0,
   /** SsSetMVol's level (s16, 0x3FFF = full) and its step a frame (s16; game command 5 writes −0x2AA). */
-  master: 0x8005f2fc | 0,
-  masterStep: 0x8005f300 | 0,
+  master: 0x80060afe | 0,
+  masterStep: 0x80060b00 | 0,
   /** main_loop's pause signal: 1 the frame the game paused, −1 the frame it went on, else 0. */
-  pauseSignal: 0x8005f18c | 0,
+  pauseSignal: 0x80060888 | 0,
   /** FUN_80031578's random seed. */
-  random: 0x8005f224 | 0,
+  random: 0x800609d8 | 0,
 };
 
-const UPDATE_MASK = 0x8006cb94 | 0;
-const CURRENT_ZONE = 0x800608cc | 0;
+const UPDATE_MASK = 0x80068f1c | 0;
+const CURRENT_ZONE = 0x80065d5c | 0;
 /** SPU samples a game frame plays. */
 const FRAME_SAMPLES = SPU_RATE / 30;
 
@@ -581,7 +581,7 @@ export class GameSound {
       this.setMusicVolume(s16(Math.imul(this.musicOption, 0x3fff00) >> 16));
     }
     const zone = ram.r32(CURRENT_ZONE);
-    if (zone) this.musicUpdate(ram.r32(zone + 0x10) + 0x2a4);
+    if (zone) this.musicUpdate(ram.r32(zone + 0x10) + 0x2e4);
     const step = ram.s16(SND.masterStep);
     if (step) {
       let master = ram.s16(SND.master), next = step;

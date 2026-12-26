@@ -1161,7 +1161,7 @@ export class WorldView {
       if (!this.specLoaded && this.player) {
         // the highlight table (8005C650, 128 bytes), from the executable in the runtime's memory
         const ram = this.player.runtime.ram;
-        gl.uniform4iv(u.uSpec, Int32Array.from({ length: 128 }, (_, i) => ram.u8at((0x8005c650 + i) | 0)));
+        gl.uniform4iv(u.uSpec, Int32Array.from({ length: 128 }, (_, i) => ram.u8at((0x8005d268 + i) | 0)));
         this.specLoaded = true;
       }
       gl.uniform3i(u.uLightRow1, ...d.light.row1);
@@ -1472,7 +1472,7 @@ export class WorldView {
     // skies have no zone offset: the 0x800004 renderer measures their vertices as they are (zone_worlds_resolve)
     gl.uniform3i(u.uDarkCam, 0, 0, 0);
     // and 0x200's wave adds the camera's x + y (scratch 192 + 196) to their camera-relative vertices
-    const cam8 = this.player ? [0, 1].map((a) => this.player!.runtime.ram.r32((0x800607f4 + 4 * a) | 0) >> 8) : [0, 0];
+    const cam8 = this.player ? [0, 1].map((a) => this.player!.runtime.ram.r32((0x80065cf0 + 4 * a) | 0) >> 8) : [0, 0];
     gl.uniform1i(u.uWaveCam, cam8[0] + cam8[1]);
     // the sky lies behind everything, however near its dome is: it and what goes under the list's gaps get depths of
     // their own behind the world's, so neither can hide any of it
@@ -1486,7 +1486,7 @@ export class WorldView {
     for (const f of fields) if (!ordered && f.slot <= 1) this.drawField(f, true);
     gl.useProgram(this.program);
     const ram = this.player?.runtime.ram;
-    if (ram) gl.uniform3i(u.uDarkCam, ...([0, 1, 2].map((a) => ram.r32((0x800607f4 + 4 * a) | 0) >> 8) as [number, number, number]));
+    if (ram) gl.uniform3i(u.uDarkCam, ...([0, 1, 2].map((a) => ram.r32((0x80065cf0 + 4 * a) | 0) >> 8) as [number, number, number]));
     const matrix = this.matrix(this.position);
     const draws = this.objectsShown ? (this.player?.draws() ?? []) : [];
     const under = (beyond: number, part: "solid" | "blended") => {
@@ -1610,10 +1610,10 @@ export class WorldView {
     // 0x40's setup (80043D54): the pulse from the game timer world_render gets (scratch 28): (timer << 7) & 0xFFF,
     // folded back past 2048
     const ram0 = this.player?.runtime.ram;
-    const t = ((ram0 ? ram0.r32(0x80060944 | 0) : this.timer) << 7) & 0xfff;
+    const t = ((ram0 ? ram0.r32(0x80069034 | 0) : this.timer) << 7) & 0xfff;
     gl.uniform1i(u.uPulse, t > 2048 ? 4096 - t : t);
     // 0x100's setup (80042C70): g[50] (8006CC38) << 4 split into IR1-3 = bytes 2, 1, 0 × 16; g[51] (8006CC3C) as RGBC
-    const g50 = ram0 ? (ram0.r32(0x8006cc38 | 0) << 4) >>> 0 : 0, g51 = ram0 ? ram0.r32(0x8006cc3c | 0) >>> 0 : 0;
+    const g50 = ram0 ? (ram0.r32(0x80068fc0 | 0) << 4) >>> 0 : 0, g51 = ram0 ? ram0.r32(0x80068fc4 | 0) >>> 0 : 0;
     gl.uniform3i(u.uLightA, (g50 >>> 16) & 0xff0, (g50 >>> 8) & 0xff0, g50 & 0xff0);
     gl.uniform3i(u.uLightB, g51 & 0xff, (g51 >>> 8) & 0xff, (g51 >>> 16) & 0xff);
     gl.uniform2i(u.uWaterArgs, r.water[0], r.water[1]);
@@ -1629,7 +1629,7 @@ export class WorldView {
     if (renderer === 0x200 && fog) gl.uniform3i(u.uFarColor, fog[0], fog[1], fog[2]);
     else gl.uniform3i(u.uFarColor, (far >>> 20) & 0xff, (far >>> 12) & 0xff, (far >>> 4) & 0xff);
     const ram = this.player?.runtime.ram;
-    if (ram) gl.uniform4i(u.uDarkLights, ...([0, 4, 8, 12].map((o) => ram.r32((0x80062a58 + o) | 0)) as [number, number, number, number]));
+    if (ram) gl.uniform4i(u.uDarkLights, ...([0, 4, 8, 12].map((o) => ram.r32((0x80067700 + o) | 0)) as [number, number, number, number]));
     if (renderer === 0x8000 || renderer === 0x100) gl.uniform3i(u.uCue, g137, 0, 0);
     else if (renderer === 0x200000) gl.uniform3i(u.uCue, g149, 0, 0);
     else gl.uniform3i(u.uCue, r.cue[1], r.cue[2], 0);

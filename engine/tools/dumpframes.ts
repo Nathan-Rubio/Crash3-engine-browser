@@ -14,8 +14,8 @@ import { Player } from "../src/player.ts";
 import { BASE } from "../src/ram.ts";
 import { Trig } from "../src/trig.ts";
 
-const GLOBALS = 0x80058000 | 0, GLOBALS_SIZE = 0x18000, POOL_PTR = 0x8006cb14 | 0, PLAYER_PTR = 0x8006cb10 | 0;
-const POOL = 0x60, OBJ = 0x23c, PLAYER = 0x33c, SCRIPT = 0x14, GAME_MODE = 0x8006cbb4 | 0, DEMO = 0x8006cd14 | 0;
+const GLOBALS = 0x80058000 | 0, GLOBALS_SIZE = 0x18000, POOL_PTR = 0x80068e9c | 0, PLAYER_PTR = 0x80068e98 | 0;
+const POOL = 0x60, OBJ = 0x23c, PLAYER = 0x33c, SCRIPT = 0x14, GAME_MODE = 0x80068f3c | 0, DEMO = 0x8006909c | 0;
 
 const [dir, out, level] = process.argv.slice(2);
 if (!level) {

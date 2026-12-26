@@ -80,18 +80,18 @@ function open(id: number, carry: LevelCarry | null): Level | null {
 
 // globals a level switch sets anew: the attempt state (FUN_8002F228(1)), g_updateMask and g_updateMaskNext and the
 // spawn index (zdat_level_start), the level ID (g[0]), g_gameMode (the camera writes it each frame)
-const F228 = [0x8006cc94, 0x8006cc68, 0x8006cc74, 0x8006cca0, 0x8006cc98, 0x8006cd68, 0x8006cd90, 0x8006cd9c, 0x8006cda0,
-  0x8006cb84, 0x8006cc00, 0x8006cd40, 0x8006cd20, 0x8006cc84, 0x8006cdb4, 0x8006cdb8, 0x8006cd1c, 0x8006cd18];
-const RESET = new Set([...F228.map((a) => (a - 0x8006cb70) / 4),
+const F228 = [0x8006901c, 0x80068ff0, 0x800691ac, 0x80068f38, 0x800691a0, 0x8006907c, 0x800690b0, 0x800690c4, 0x800691e0, 0x80069028, 0x80069020, 0x800690f0, 0x80069118, 0x80069124, 0x80069128,
+  0x80068f0c, 0x80068f88, 0x800690c8, 0x800690a8, 0x8006900c, 0x8006913c, 0x80069140, 0x800690a4, 0x800690a0];
+const RESET = new Set([...F228.map((a) => (a - 0x80068ef8) / 4),
   0, // the level ID << 8 (the OPAT entry type's open handler 8001F018)
   4, 9, 131, // g_updateMaskNext (8006CB80), g_updateMask (8006CB94), g_spawnIndex (8006CD7C)
   17, // g_gameMode (8006CBB4): level 3B's GamOC sets it as it starts
-  160, // 8006CDF0: entity_spawn's last stacked box, set as the new level spawns its boxes
+  198, // 8006CDF0 (Crash 3 80069210): entity_spawn's last stacked box, set as the new level spawns its boxes
   6, 7, 12, 14, 29, // level_preload_common_gool (8002EE48): the HUD's DispC objects (8006CB88, 8006CB8C, 8006CBA8,
   // 8006CBE4), new at every level open, and g_pauseObject (8006CBA0) = 0
   30, // 8006CBE8: the current zone's word +0x29C (FUN_80020998)
 ]);
-const GLOBALS = 0x8006cb70 | 0;
+const GLOBALS = 0x80068ef8 | 0;
 
 let level: Level | null = null;
 let frames = 0;
@@ -101,7 +101,7 @@ const step = (held: number) => {
   if (change) {
     const before = level.player.runtime.ram;
     const kept = Array.from({ length: 161 }, (_, i) => before.r32(GLOBALS + 4 * i));
-    const boxes = Array.from({ length: 0x80 }, (_, i) => before.r32((0x80069718 | 0) + 4 * i));
+    const boxes = Array.from({ length: 0x80 }, (_, i) => before.r32((0x8006c2d8 | 0) + 4 * i));
     console.log(`  frame ${frames}: level ${hex(level.id)} asks for level ${hex(change.level)}${change.carry.reload ? " (reload)" : ""}`);
     level = open(change.level, change.carry);
     if (!level) return;
@@ -115,7 +115,7 @@ const step = (held: number) => {
       if (now !== kept[i]) bad(`g[${i}] was ${kept[i]} before the switch, ${now} after`);
     }
     for (let i = 0; i < 0x80; i++) {
-      if (ram.r32((0x80069718 | 0) + 4 * i) !== boxes[i]) bad(`box record word ${i} changed over the switch`);
+      if (ram.r32((0x8006c2d8 | 0) + 4 * i) !== boxes[i]) bad(`box record word ${i} changed over the switch`);
     }
     return;
   }

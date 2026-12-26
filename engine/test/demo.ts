@@ -49,7 +49,7 @@ const REAL: Record<string, { frames: number; death: number; end: [number, number
   "21": { frames: 869, death: 0, end: [15048185, 819200, 47636228], state: 102 },
   "23": { frames: 788, death: 755, end: [7055088, 701266, 20136880], state: 56 },
 };
-const GAME_MODE = 0x8006cbb4 | 0, DEMO = 0x8006cd14 | 0, CAPTION = 0x8006cca0 | 0;
+const GAME_MODE = 0x80068f3c | 0, DEMO = 0x8006909c | 0, CAPTION = 0x80069028 | 0;
 
 let problems = 0;
 const bad = (what: string) => {
@@ -91,8 +91,8 @@ function play(hex: string, pressAt: number): void {
       const p = player.position();
       far = Math.max(far, Math.hypot(p[0] - from[0], p[2] - from[2]) / 256);
       // the restore clears the camera's bit too, for the demo's second frame
-      if (n > started + 1 && !(ram.r32(0x8006cb94 | 0) & 2)) death ||= n - started + 1;
-      const crash = ram.r32(0x8006cb10 | 0);
+      if (n > started + 1 && !(ram.r32(0x80068f1c | 0) & 2)) death ||= n - started + 1;
+      const crash = ram.r32(0x80068e98 | 0);
       last = [0x60, 0x64, 0x68, 0x1c].map((a) => ram.r32(crash + a)).join(" ");
     }
   }
@@ -107,7 +107,7 @@ function play(hex: string, pressAt: number): void {
     if (last !== end) bad(`${name}: Crash ends at ${last}, the original at ${end}`);
   }
   if (!asked) bad(`${name}: the title was not asked for in ${n} frames`);
-  else if (open("3C", asked.carry).player.runtime.ram.r32(0x8006cd18 | 0) <= 0) bad(`${name}: the title does not fade in after it`);
+  else if (open("3C", asked.carry).player.runtime.ram.r32(0x800690a0 | 0) <= 0) bad(`${name}: the title does not fade in after it`);
   else if (asked.level !== 0x3c || ram.r32(GAME_MODE) !== 0x600) bad(`${name}: asked for level ${asked.level.toString(16)}, g_gameMode ${ram.r32(GAME_MODE).toString(16)}`);
   if (pressAt && (ended < pressAt || ended > pressAt + 2)) bad(`${name}: pressed at ${pressAt}, ended at ${ended}`);
   for (const f of player.runtime.faults) if (!knownFault(hex, f)) bad(`${name}: ${f}`);

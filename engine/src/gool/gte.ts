@@ -73,7 +73,7 @@ export interface Trig12 {
 
 /** The camera matrix 80060774 from the camera angles in RAM (camera_setup_matrices 80017BC4, FUN_80017AF8). */
 export function cameraMatrix(ram: Ram, t: Trig12): number[][] {
-  const pitch = ram.r32(0x80060800 | 0), yaw = ram.r32(0x80060804 | 0), roll = ram.r32(0x80060808 | 0);
+  const pitch = ram.r32(0x80065cfc | 0), yaw = ram.r32(0x80065d00 | 0), roll = ram.r32(0x80065d04 | 0);
   const sr = s16(t.sin(-roll)), cr = s16(t.cos(-roll));
   const sp = s16(t.sin(-pitch)), cp = s16(t.cos(-pitch));
   const sy = s16(t.sin(-yaw)), cy = s16(t.cos(-yaw));
@@ -85,15 +85,15 @@ export function cameraMatrix(ram: Ram, t: Trig12): number[][] {
 
 /** A world position (x.8, as obj+0x60) relative to g_cameraPos (800607F4), as the 16-bit vector the GTE gets. */
 export function cameraRelative(ram: Ram, p: number[]): number[] {
-  return [0, 1, 2].map((i) => s16((p[i] - ram.r32((0x800607f4 | 0) + 4 * i)) >> 8));
+  return [0, 1, 2].map((i) => s16((p[i] - ram.r32((0x80065cf0 | 0) + 4 * i)) >> 8));
 }
 
 /** The projection distance (80060884) and the screen offsets the game sets with them. */
 export function screenSetup(ram: Ram, shake: number): { h: number; ofx: number; ofy: number } {
   return {
-    h: ram.r32(0x80060884 | 0),
-    ofx: 0x100 + ram.r32(0x8006cc20 | 0),
+    h: ram.r32(0x80065d54 | 0),
+    ofx: 0x100 + ram.r32(0x80068fa8 | 0),
     // the shake as camera_setup_matrices found it (8006CB78 >> 8), before it stepped it on
-    ofy: 0x6c + ram.r32(0x8006cc24 | 0) + shake,
+    ofy: 0x6c + ram.r32(0x80068fac | 0) + shake,
   };
 }

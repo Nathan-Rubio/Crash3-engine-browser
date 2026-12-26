@@ -19,7 +19,7 @@ if (!dir) {
 }
 const exe = new Uint8Array(readFileSync(join(dir, "SCUS_942.44")));
 const trig = new Trig(exe);
-const OPTION = 0x8006cbf0 | 0;
+const OPTION = 0x80068f78 | 0;
 let problems = 0;
 const bad = (what: string) => {
   problems++;

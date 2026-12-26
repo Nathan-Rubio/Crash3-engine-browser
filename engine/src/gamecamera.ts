@@ -13,6 +13,7 @@
 // (property 0x198, FUN_80023084); camera_set_path (800200A8) with its walk over the path's spawn and kill lists (to
 // `spawns`, gool/spawnqueue.ts) but without its SLST and chunk work, and everything they call for the position and
 // rotation, with the look states (800237F8) that move the camera ahead of Crash by the way he goes.
+import { crash2 } from "./addr.ts";
 import { entryName, type Nsf } from "./nsf.ts";
 import { propertyCount, propertyFind, propertyGet, propertyInt, propertyList, type PropertyList } from "./entity.ts";
 import { isqrt, type Trig } from "./trig.ts";
@@ -72,8 +73,8 @@ export function readZones(nsf: Nsf): Map<number, CamZone> {
       origin: [i1.getInt32(0, true), i1.getInt32(4, true), i1.getInt32(8, true)],
       worlds: Array.from({ length: worldCount }, (_, i) => dv.getUint32(4 + 0x30 * i, true)),
       neighbours: Array.from({ length: neighbourCount }, (_, i) => dv.getUint32(0x194 + 4 * i, true)),
-      flags: dv.getUint32(0x29c, true),
-      fog: [dv.getUint8(0x2b4), dv.getUint8(0x2b5), dv.getUint8(0x2b6)],
+      flags: dv.getUint32(0x2dc, true),
+      fog: [dv.getUint8(0x2f4), dv.getUint8(0x2f5), dv.getUint8(0x2f6)],
       paths: [],
     };
     const first = dv.getUint32(0x184, true);
@@ -1366,21 +1367,21 @@ export class GameCamera {
     const at = this.progress;
     const read = (id: number) => (this.settings ? find(this.settings, id, at, 0, 0)?.values ?? null : null);
     const flags = (read(0x185)?.[0] ?? 0) | 0;
-    const out: [number, number][] = [[0x80062ad8 | 0, flags], [0x8006cd4c | 0, flags]];
+    const out: [number, number][] = [[0x80067a28 | 0, flags], [0x800690d4 | 0, flags]];
     let mode = 1;
     const p = flags & 1 ? read(0x186) : null;
     if (p && p.length >= 5) {
       mode = 6;
-      out.push([0x80062a3c | 0, p[0] << 4], [0x80062a40 | 0, p[2] | 0], [0x80062a44 | 0, p[1] | 0]);
-      out.push([0x80062ad0 | 0, p[3] | 0], [0x80062ad4 | 0, p[4] | 0], [0x8006cd48 | 0, p[0] | 0]);
-    } else out.push([0x8006cd48 | 0, 0x80000000 | 0], [0x80062ad0 | 0, 0], [0x80062ad4 | 0, 0]);
+      out.push([0x800676e4 | 0, p[0] << 4], [0x800676e8 | 0, p[2] | 0], [0x800676ec | 0, p[1] | 0]);
+      out.push([0x80067a20 | 0, p[3] | 0], [0x80067a24 | 0, p[4] | 0], [0x800690d0 | 0, p[0] | 0]);
+    } else out.push([0x800690d0 | 0, 0x80000000 | 0], [0x80067a20 | 0, 0], [0x80067a24 | 0, 0]);
     const ice = flags & 0x1000 ? read(0x297) : null;
-    if (ice && ice.length >= 3) out.push([0x80062ad0 | 0, ice[1] | 0], [0x80062ad4 | 0, ice[2] | 0], [0x8006cce4 | 0, ice[0] | 0]);
+    if (ice && ice.length >= 3) out.push([0x80067a20 | 0, ice[1] | 0], [0x80067a24 | 0, ice[2] | 0], [0x8006906c | 0, ice[0] | 0]);
     if (flags & 0x800004) mode = 10;
-    out.push([0x80062acc | 0, mode]);
+    out.push([0x80067a1c | 0, mode]);
     const fades = (flags & 0x20) !== 0 || ((flags & 0x200000) !== 0 && g149 === 0);
-    out.push([0x80062ae4 | 0, fades ? 8 : 3], [0x80062ae0 | 0, fades ? 12 : 4]);
-    if (fades) this.renderSettings(g149).cue.forEach((v, i) => out.push([(0x80062ab4 + 4 * i) | 0, v | 0]));
+    out.push([0x80067a34 | 0, fades ? 8 : 3], [0x80067a30 | 0, fades ? 12 : 4]);
+    if (fades) this.renderSettings(g149).cue.forEach((v, i) => out.push([(crash2(0x80062ab4) + 4 * i) | 0, v | 0]));
     return out;
   }
 

@@ -39,9 +39,9 @@ const walk = (d: string) => {
 walk(dir);
 files.sort();
 
-const RECORD0 = 0x80060958 | 0;
-const FADE = 0x8006cd18 | 0;
-const RESTORES = 0x8006cb84 | 0;
+const RECORD0 = 0x80065dd8 | 0;
+const FADE = 0x800690a0 | 0;
+const RESTORES = 0x80068f0c | 0;
 let problems = 0, levels = 0, restored = 0, checkpoints = 0;
 for (const f of files) {
   const hex = /S0*([0-9A-F]+)\.NSF$/i.exec(f)![1].toUpperCase().padStart(2, "0");
@@ -88,8 +88,8 @@ for (const f of files) {
 
   // death: event 0x900, then up to 400 frames for the fade, the restore and the fade in
   const before = ram.r32(RESTORES);
-  const out = Array.from({ length: 0x400 }, (_, i) => ram.r32(G.entityFlags + 4 * i) & 1);
-  const saved = Array.from({ length: 0x400 }, (_, i) => ram.r32(RECORD0 + 0x3c + 4 * i) & 1);
+  const out = Array.from({ length: 0x300 }, (_, i) => ram.r32(G.entityFlags + 4 * i) & 1);
+  const saved = Array.from({ length: 0x300 }, (_, i) => ram.r32(RECORD0 + 0x48 + 4 * i) & 1);
   rt.sendEvent(0, crash, 0x900, 0, 0);
   let black = false, back = -1, at: number[] = [], atZone = 0, camZone = 0;
   let i = 0;
@@ -118,7 +118,7 @@ for (const f of files) {
     if (ram.r32(FADE) !== 0) bad(`the fade did not come back in (${ram.r32(FADE)})`);
     // entities out at the save are out again (the camera's lists spawn them), unless their objects have gone since
     let missing = 0;
-    for (let e = 1; e < 0x400; e++) if (saved[e] && out[e] && !(ram.r32(G.entityFlags + 4 * e) & 1)) missing++;
+    for (let e = 1; e < 0x300; e++) if (saved[e] && out[e] && !(ram.r32(G.entityFlags + 4 * e) & 1)) missing++;
     if (missing > 2) bad(`${missing} entities out at the save and before the death are not out after the restore`);
   }
   for (let k = 0; k < 60; k++) frame();

@@ -5,6 +5,7 @@
 // (a frame and a palette before the first one), that the full-screen one fills its part of VRAM, and that closing
 // gives the pool's room back. Then runs levels 02 and 3C for 600 frames and counts the texture page writes of
 // opcode 0x4D and the frames the full-screen picture was copied.
+import { crash2 } from "../src/addr.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { entryName, loadNsf } from "../src/nsf.ts";
@@ -37,7 +38,7 @@ const bad = (s: string) => {
   problems++;
   console.log("PROBLEM:", s);
 };
-const FREE = 0x80069340 | 0;
+const FREE = crash2(0x80069340);
 for (const f of files) {
   const hex = /S0*([0-9A-F]+)\.NSF$/i.exec(f)![1].toUpperCase().padStart(2, "0");
   if (wanted.length && !wanted.map((w) => w.toUpperCase()).includes(hex)) continue;

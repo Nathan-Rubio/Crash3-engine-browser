@@ -49,7 +49,7 @@ for (let i = 0; i < 60; i++) frame(0);
 let copies = 0, others = 0;
 for (let i = 0; i < 18; i++) {
   frame(PAD.right);
-  const plane = ram.r32(0x8006cce4 | 0) >> 8;
+  const plane = ram.r32(0x8006906c | 0) >> 8;
   const draws = player.draws().filter((d) => !d.quads);
   for (const d of draws.filter((d) => d.matrix[14] < plane)) {
     const of = draws.find((o) => o.key === d.key && o.matrix[12] === d.matrix[12] && Math.abs(2 * plane - o.matrix[14] - d.matrix[14]) <= 1);

@@ -9,34 +9,34 @@ import { WorldCollision } from "./collision.ts";
 
 /** Addresses this code reads and writes. */
 export const P = {
-  prevFrame: 0x80063450 | 0, // g_prevFrame: the previous frame's context; +0x14 its dt (clamped to 0x66 here)
-  gameMode: 0x8006cbb4 | 0, // g_gameMode: 0x100 while playing
-  padCount: 0x8006991c | 0, // pads read by 800158E0
-  pads: 0x80069920 | 0, // 0x4C bytes each: +0 status (0 = connected), +1 type, +2 raw buttons (u16, active low)
-  padDirTable: 0x8005b440 | 0, // 12 bytes per D-pad combination: direction, angle, magnitude
-  steerYaw: 0x80060914 | 0, // the camera path's yaw (camera_setup_matrices 800180C4): pad angles are relative to it
-  cameraRoll: 0x80060808 | 0,
-  lastPlayerPos: 0x8005f494 | 0, // the player's position at the end of the previous physics step
-  steerTable: 0x8005f1ec | 0,
-  collidePos: 0x8006cd54 | 0,
-  pad0Magnitude: 0x8006cd60 | 0,
-  pad0Angle: 0x8006cd64 | 0,
-  pad1Held: 0x8006cd6c | 0,
-  demoMode: 0x8006cd14 | 0,
-  matrixBuilders: 0x8005b650 | 0, // object matrix builder by draw kind (obj+0x120)
-  drawFunctions: 0x8005b690 | 0, // the draw record's transform function by draw kind (0 = use the zone default)
-  defaultSpriteKind: 0x80062ae0 | 0, // zone render defaults (FUN_80020A24 sets 4 / 3; FUN_800214D0's set 0xC / 8)
-  defaultModelKind: 0x80062ae4 | 0,
-  defaultRenderMode: 0x80062acc | 0, // model render mode when obj+0x121 is 0 (FUN_80020A24: 1)
+  prevFrame: 0x80061a7c | 0, // g_prevFrame: the previous frame's context; +0x18 its dt (clamped to 0x66 here)
+  gameMode: 0x80068f3c | 0, // g_gameMode: 0x100 while playing
+  padCount: 0x80065bc8 | 0, // pads read by 800158E0
+  pads: 0x80065bcc | 0, // 0x50 bytes each (Crash 3): +0 status (0 = connected), +1 type, +2 raw buttons (u16, active low)
+  padDirTable: 0x8005bf00 | 0, // 16 bytes per D-pad combination (Crash 3): direction, angle, magnitude, stick x and y (s8)
+  steerYaw: 0x80065da4 | 0, // the camera path's yaw (camera_setup_matrices 800180C4): pad angles are relative to it
+  cameraRoll: 0x80065d04 | 0,
+  lastPlayerPos: 0x8006aed8 | 0, // the player's position at the end of the previous physics step
+  steerTable: 0x80060924 | 0,
+  collidePos: 0x800690dc | 0,
+  pad0Magnitude: 0x800690e8 | 0,
+  pad0Angle: 0x800690ec | 0,
+  pad1Held: 0x800690f4 | 0,
+  demoMode: 0x8006909c | 0,
+  matrixBuilders: 0x8005c1b0 | 0, // object matrix builder by draw kind (obj+0x120)
+  drawFunctions: 0x8005c1f0 | 0, // the draw record's transform function by draw kind (0 = use the zone default)
+  defaultSpriteKind: 0x80067a30 | 0, // zone render defaults (FUN_80020A24 sets 4 / 3; FUN_800214D0's set 0xC / 8)
+  defaultModelKind: 0x80067a34 | 0,
+  defaultRenderMode: 0x80067a1c | 0, // model render mode when obj+0x121 is 0 (FUN_80020A24: 1)
 };
-const PAD_SIZE = 0x4c;
+const PAD_SIZE = 0x50;
 // pad record fields (from 80069920): pressed 80069944, held 48, previous held 4C, previous pressed 50, held two
 // frames ago 54, stick angle 58, magnitude 5C, direction 60 (0-7, 8 = none), 64 cleared each frame
 const PAD = { status: 0, type: 1, raw: 2, pressed: 0x24, held: 0x28, prevHeld: 0x2c, prevPressed: 0x30, held2: 0x34, angle: 0x38, magnitude: 0x3c, dir: 0x40, clear: 0x44 };
 
 const sext12 = (v: number) => (v << 20) >> 20;
-/** C division of an int by 1024 (toward zero), as `(x < 0 ? x + 0x3FF : x) >> 10`. */
-const div1024 = (x: number) => (x < 0 ? x + 0x3ff : x) >> 10;
+/** C division by 0x3FC, 30 frames of 0x22 ticks (Crash 3 8001E78C and 8001FAC8; Crash 2 divided by 1024). */
+const div1020 = (x: number) => (x / 0x3fc) | 0;
 const clampAbs = (v: number, lim: number) => (v < lim ? (v < -lim ? -lim : v) : lim);
 
 export class ObjectPhysics {
@@ -50,7 +50,7 @@ export class ObjectPhysics {
     const ram = rt.ram;
     // the frame context gool_object_physics reads dt from (the game's previous frame; 0x22 at 30 frames a second)
     const frame = ram.alloc(0x40);
-    ram.w32(frame + 0x14, 0x22);
+    ram.w32(frame + 0x18, 0x22);
     ram.w32(P.prevFrame, frame);
     // (0x600, the title's request for a demo, is read when the level starts)
     if (ram.r32(P.gameMode) !== 0x600) ram.w32(P.gameMode, 0x100);
@@ -73,12 +73,12 @@ export class ObjectPhysics {
 
   private dt(): number {
     const ram = this.rt.ram;
-    const dt = ram.r32(ram.r32(P.prevFrame) + 0x14) >>> 0;
+    const dt = ram.r32(ram.r32(P.prevFrame) + 0x18) >>> 0;
     return dt > 0x66 ? 0x66 : dt;
   }
   /** v · dt / 1024 (toward zero), the per-frame step of a per-second rate. */
   private perFrame(v: number): number {
-    return div1024(Math.imul(v, this.dt()));
+    return div1020(Math.imul(v, this.dt()));
   }
 
   // ---- the pad (FUN_800158E0, the D-pad part) ----
@@ -111,8 +111,8 @@ export class ObjectPhysics {
         w(PAD.dir, 8);
         w(PAD.held, 0);
       }
-      const mask = ram.r32((0x8006cb94 | 0));
-      if ((!(mask & 0x10000) && ram.r32((0x8005f180 | 0)) === 0) || (ram.u8at(p + PAD.status) !== 0 && ram.r32(P.demoMode) === 0)) {
+      const mask = ram.r32((0x80068f1c | 0));
+      if ((!(mask & 0x10000) && ram.r32((0x8006087c | 0)) === 0) || (ram.u8at(p + PAD.status) !== 0 && ram.r32(P.demoMode) === 0)) {
         w(PAD.magnitude, 0);
         w(PAD.dir, 8);
         w(PAD.held, r(PAD.held) & 0xffff0f17);
@@ -126,7 +126,7 @@ export class ObjectPhysics {
         const bits = [0x1000, 0x3000, 0x2000, 0x6000, 0x4000, 0xc000, 0x8000, 0x9000][r(PAD.dir)];
         if (bits !== undefined) w(PAD.held, r(PAD.held) | bits);
       } else {
-        const t = P.padDirTable + dpad * 12;
+        const t = P.padDirTable + dpad * 16;
         w(PAD.dir, ram.r32(t));
         w(PAD.angle, ram.r32(t + 4));
         w(PAD.magnitude, ram.r32(t + 8));
@@ -144,9 +144,9 @@ export class ObjectPhysics {
   /** Timed effects (obj+0x108 kind, +0x10C start frame) and the object's light colours (+0x20..+0x3E) for drawing. */
   effect(obj: number): void {
     const ram = this.rt.ram;
-    const frames = () => (ram.r32((0x8006cb64 | 0)) - ram.r32(obj + 0x10c)) >>> 0;
+    const frames = () => (ram.r32((0x80068eec | 0)) - ram.r32(obj + 0x10c)) >>> 0;
     const pulse = () => {
-      const t = ram.r32((0x80060944 | 0));
+      const t = ram.r32((0x80069034 | 0));
       ram.w16(obj + 0x34, 0x3c);
       ram.w16(obj + 0x36, 0x3c);
       ram.w16(obj + 0x38, 0x3c);
@@ -218,25 +218,28 @@ export class ObjectPhysics {
     const ram = rt.ram;
     const r = (o: number) => ram.r32(obj + o);
     const w = (o: number, v: number) => ram.w32(obj + o, v);
-    const player = ram.r32((0x8005f38c | 0));
-    const frameCount = ram.r32((0x8006cb64 | 0));
-    let scale = ram.r32((0x8006995c | 0)); // the pad's stick magnitude (0x100 = full)
+    const player = ram.r32((0x80060a90 | 0));
+    const frameCount = ram.r32((0x80068eec | 0));
+    let scale = ram.r32((0x80065c08 | 0)); // the pad's stick magnitude (0x100 = full)
     const entryFlags = r(0xa8);
     const rider = r(0x58);
     const flags = r(0x100);
-    if (obj === player && (entryFlags & 0x2000000 || flags & 0x4000000 || ((frameCount - r(0x16c)) >>> 0 < 0xb && !(flags & 0xa08000)))) {
-      if (!(flags & 0x4a08000)) {
-        ram.w32(P.steerTable, (0x8005b88c | 0));
-        this.steer(obj, (0x8005b88c | 0), P.lastPlayerPos);
-      } else if (!(flags & 0x4000000)) {
+    // the player's state (+0x100 >> 28): in 1, 8, 9 and 10 it does not walk
+    const state = flags >>> 28;
+    const walks = r(0xac) & 0x80 && !(obj === player && (state === 1 || (state > 7 && state < 0xb)));
+    if (obj === player && (entryFlags & 0x2000000 || ((frameCount - r(0x170)) >>> 0 < 0xb && !(flags & 0x282000)))) {
+      if (!(flags & 0x282000)) {
+        ram.w32(P.steerTable, (0x8005c488 | 0));
+        this.steer(obj, (0x8005c488 | 0), P.lastPlayerPos);
+      } else {
         if (!(r(0xa8) & 0x2000000)) {
           w(0x84, Math.imul(r(0x84), 0xe6) >> 8);
           w(0x8c, Math.imul(r(0x8c), 0xe6) >> 8);
         }
-        const lim = ram.r32((0x8005b8b8 | 0));
+        const lim = ram.r32((0x8005c4bc | 0));
         for (const o of [0x84, 0x88, 0x8c]) w(o, clampAbs(r(o), lim));
       }
-    } else if (r(0xac) & 0x80 && ram.r32(P.gameMode) === 0x100) {
+    } else if (walks && ram.r32(P.gameMode) === 0x100) {
       this.walk(obj, (s) => (scale = s));
       const v = Math.imul(scale, r(0x104)) >> 8;
       w(0x84, Math.imul(rt.sin(r(0x94)) >> 4, v) >> 8);
@@ -329,82 +332,88 @@ export class ObjectPhysics {
     }
   }
 
-  /** The speed table and steering of an object that walks with the pad (+0xAC & 0x80, the player). */
+  /**
+   * The speed table and steering of an object that walks with the pad (+0xAC & 0x80, the player), from Crash 3's
+   * gool_object_physics (8001E78C). A table row is six words: acceleration, top speed, whether a sharp turn slows down
+   * instead of stopping (as a drag in `steer`), the slowing of a sharp turn, the slowing with no direction held, and
+   * the turning rate. The row depends on the player's state, obj+0x100 >> 28.
+   */
   private walk(obj: number, setScale: (s: number) => void): void {
     const rt = this.rt;
     const ram = rt.ram;
     const r = (o: number) => ram.r32(obj + o);
     const w = (o: number, v: number) => ram.w32(obj + o, v);
     let f = r(0x100);
-    let t = (0x8005b7b0 | 0);
+    const state = f >>> 28;
+    const fast = r(0x108) === 5;
+    let t = 0x8005c380;
     if (f & 4) {
-      if (f & 0x40) t = (0x8005b878 | 0);
-      else if (f & 0x8000000) t = (0x8005b8dc | 0);
-      else if (f & 0x800000) t = (0x8005b864 | 0);
-      else if (f & 0x200000) t = f & 0x100 ? (0x8005b8c8 | 0) : (0x8005b83c | 0);
-      else t = r(0xa8) & 0x2000 ? (0x8005b814 | 0) : (0x8005b7c4 | 0);
+      if (state === 2) t = fast ? 0x8005c3e0 : 0x8005c470;
+      else if (state === 4) t = 0x8005c4e8;
+      else if (f & 0x200000) t = 0x8005c458;
+      else if (f & 0x80000) t = state === 3 || fast ? 0x8005c4d0 : 0x8005c428;
+      else if (r(0xa8) & 0x2000) t = 0x8005c3f8;
+      else if (state === 0xb) t = 0x8005c548;
+      else if (state === 0xc) t = 0x8005c578;
+      else if (state === 3) t = fast ? 0x8005c5a8 : 0x8005c518;
+      else t = fast ? 0x8005c3e0 : 0x8005c398;
     }
-    if (r(0x108) === 5) t = (0x8005b800 | 0);
-    f = r(0x100);
     if (f & 8) {
-      if (f & 0x200000) t = f & 0x100 ? (0x8005b8c8 | 0) : (0x8005b850 | 0);
-      else t = r(0xa8) & 0x2000 ? (0x8005b828 | 0) : (0x8005b7d8 | 0);
+      if (f & 0x80000) t = state === 3 || fast ? 0x8005c4d0 : 0x8005c440;
+      else if (r(0xa8) & 0x2000) t = 0x8005c410;
+      else if (state === 3) t = 0x8005c530;
+      else if (state === 0xb) t = 0x8005c560;
+      else if (state === 0xc) t = 0x8005c590;
+      else t = fast && state !== 2 ? 0x8005c5c0 : 0x8005c3b0;
     }
-    if (r(0x100) & 0x10) t = (0x8005b7ec | 0);
-    const tbl = (i: number) => ram.r32(t + 4 * i);
-    const slowDown = () => {
-      const s = r(0x104) - this.perFrame(tbl(3));
+    if (f & 0x10) t = 0x8005c3c8;
+    const tbl = (i: number) => ram.r32((t + 4 * i) | 0);
+    const slowDown = (rate: number) => {
+      const s = r(0x104) - this.perFrame(rate);
       w(0x104, s < 0 ? 0 : s);
     };
-    if (ram.r32((0x80069960 | 0)) === 8) {
+    if (ram.r32((0x80065c0c | 0)) === 8) {
       // no direction held
-      if (!(r(0xa8) & 0x2000000) && (r(0x100) & 0xa00008) !== 0x200000) slowDown();
+      if (!(r(0xa8) & 0x2000000) && t !== 0x8005c428 && t !== 0x8005c4d0) slowDown(tbl(4));
       else setScale(0x100);
       return;
     }
-    const want = (ram.r32(P.steerYaw) + ram.r32((0x80069958 | 0))) & 0xfff;
+    const want = (ram.r32(P.steerYaw) + ram.r32((0x80065c04 | 0))) & 0xfff;
     const heading = r(0x94);
-    w(0x168, want);
+    w(0x16c, want);
     let diff = Math.abs(want - heading);
     if (diff > 0x800) diff = 0x1000 - diff;
     f = r(0x100);
     if (!(f & 8)) {
       if (r(0x104) < 0x101 || diff < 0x401) {
-        w(0x94, f & 0x200000 ? this.turn(heading, want, tbl(4), 0) : want);
+        w(0x94, f & 0x80000 ? this.turn(heading, want, tbl(5), 0) : want);
         w(0x104, r(0x104) + this.perFrame(tbl(0)));
-      } else if (f & 0x200000 || r(0xa8) & 0x2000000) slowDown();
+      } else if (tbl(2) !== 0) slowDown(tbl(3));
       else w(0x104, 0);
     } else {
       const c = rt.cos(diff);
       const s = r(0x104) + (Math.imul(this.perFrame(tbl(0)), c >> 6) >> 6);
       w(0x104, s);
-      if (s < 0x101 && !(r(0x100) & 0x200000)) w(0x94, want);
-      else if (diff < 0x7c8 || r(0x100) & 0x200000) w(0x94, this.turn(r(0x94), want, tbl(4), 0));
-      else slowDown();
+      if (s < 0x101 && !(f & 0x80000)) w(0x94, want);
+      else if (diff < 0x7c8 || f & 0x80000) w(0x94, this.turn(r(0x94), want, tbl(5), 0));
+      else slowDown(tbl(3));
     }
     if (tbl(1) < r(0x104)) w(0x104, tbl(1));
   }
 
-  /** FUN_8001D2C4 (player_steer_velocity): the pad pushes the player's velocity, camera-relative (used for +0xA8 & 0x2000000, +0x100 & 0x4000000, or within 11 frames of +0x16C; what those states are is not confirmed). */
+  /** FUN_8001D2C4 (player_steer_velocity; Crash 3 8001E4BC): the pad pushes the player's velocity, camera-relative (used for +0xA8 & 0x2000000, or within 11 frames of +0x170; what those states are is not confirmed). */
   private steer(obj: number, t: number, last: number): void {
     const rt = this.rt;
     const ram = rt.ram;
     const r = (o: number) => ram.r32(obj + o);
     const w = (o: number, v: number) => ram.w32(obj + o, v);
     const tbl = (i: number) => ram.r32(t + 4 * i);
-    let dir = ram.r32((0x80069960 | 0)), mag = ram.r32((0x8006995c | 0));
-    const angle = ram.r32((0x80069958 | 0));
+    let dir = ram.r32((0x80065c0c | 0)), mag = ram.r32((0x80065c08 | 0));
+    const angle = ram.r32((0x80065c04 | 0));
     if (mag < 0x99 || !(r(0xac) & 0x80)) {
       dir = 8;
       mag = 0;
-    } else w(0x94, this.turn(r(0x94), (ram.r32(P.steerYaw) + angle) & 0xfff, tbl(4), 0));
-    if (r(0x11c) === 0x3500) {
-      const ux = Math.imul(r(0x60) - ram.r32(last), 0x1e), uz = Math.imul(r(0x68) - ram.r32(last + 8), 0x1e);
-      if (!(Math.abs(ux - r(0x84)) < 0xf4241 && Math.abs(uz - r(0x8c)) < 0xf4241)) {
-        if ((r(0x84) ^ ux) >= 0) w(0x84, ux);
-        if ((r(0x8c) ^ uz) >= 0) w(0x8c, uz);
-      }
-    }
+    } else w(0x94, this.turn(r(0x94), (ram.r32(P.steerYaw) + angle) & 0xfff, tbl(5), 0));
     const s = Math.imul(mag, this.perFrame(tbl(0))) >> 8;
     const push = this.cameraToWorld([Math.imul(rt.sin(angle) >> 4, s) >> 8, 0, Math.imul(rt.cos(angle) >> 4, s) >> 8]);
     w(0x84, r(0x84) + push[0]);
@@ -431,7 +440,7 @@ export class ObjectPhysics {
   turn(a: number, b: number, rate: number, obj: number): number {
     const ram = this.rt.ram;
     const full = Math.imul(rate, this.dt());
-    let step = div1024(full);
+    let step = div1020(full);
     const diff = sext12(b - a);
     const ad = Math.abs(diff);
     if (obj && ram.r32(obj + 0xac) & 0x20000000 && ad < step * 4) {
@@ -514,7 +523,7 @@ export class ObjectPhysics {
     ram.w32(data + 0x2c, index);
     ram.w32(data + 0x20, frame);
     ram.w32(data + 0x28, rt.resolve(frame + 0x10));
-    if (obj !== ram.r32((0x8005f38c | 0))) return;
+    if (obj !== ram.r32((0x80060a90 | 0))) return;
     const s = [Math.abs(ram.r32(obj + 0x78)), ram.r32(obj + 0x7c), ram.r32(obj + 0x80)];
     const f = (o: number) => ram.r32(frame + o);
     for (let a = 0; a < 3; a++) {
@@ -552,21 +561,21 @@ export class ObjectPhysics {
     const mul = ObjectPhysics.mul;
     let m: number[][];
     switch (builder) {
-      case 0x8004400c: // Rz(r.z) · Rx(r.x)
+      case 0x8003e754: // Rz(r.z) · Rx(r.x)
         m = rz(r[2]);
         if (r[0]) m = mul(m, rx(r[0]));
         break;
-      case 0x80044178: // Ry(r.z) · Rx(r.x) · Ry(r.y − r.z)
+      case 0x8003f044: // Ry(r.z) · Rx(r.x) · Ry(r.y − r.z)
         m = ry(r[2]);
         if (r[0]) m = mul(m, rx(r[0]));
         if (r[1] - r[2]) m = mul(m, ry(r[1] - r[2]));
         break;
-      case 0x8004427c: // Ry(r.y) · Rx(r.x) · Rz(r.z)
+      case 0x8003d470: // Ry(r.y) · Rx(r.x) · Rz(r.z)
         m = ry(r[1]);
         if (r[0]) m = mul(m, rx(r[0]));
         if (r[2]) m = mul(m, rz(r[2]));
         break;
-      case 0x80044334: // Rz(r.z) · Rx(r.x) · Ry(r.y)
+      case 0x80040c20: // Rz(r.z) · Rx(r.x) · Ry(r.y)
         m = rz(r[2]);
         if (r[0]) m = mul(m, rx(r[0]));
         if (r[1]) m = mul(m, ry(r[1]));

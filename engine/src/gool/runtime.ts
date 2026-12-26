@@ -7,6 +7,7 @@
 // Function names and addresses follow CRASH2_RE_NOTES.md ("Game loop", "GOOL format"); each port names its source.
 // What needs the world (collision, physics, sound, rendering, pad input) is not ported yet: those calls keep the
 // original handler's stack and operand effects, do nothing else, and are counted in `missing`.
+import { crash2 } from "../addr.ts";
 import { NULL_EID, entryName, type Nsf } from "../nsf.ts";
 import { headerOffset, expectedSize, SPAWN_SIZE, SPAWNS } from "../nsd.ts";
 import { Ram, SCRATCHPAD } from "../ram.ts";
@@ -24,66 +25,71 @@ import { markInWater } from "./water.ts";
 // ---- addresses in SCUS_941.54 ----
 const EXE_BASE = 0x80010000 | 0;
 export const G = {
-  levelHeader: 0x8006759c | 0, // g_nsfState[5]: the NSD level header
-  objectLists: 0x8006cb18 | 0, // g_objectLists: 8 list headers {2, head}
-  freeList: 0x8006cb58 | 0, // free objects {2, head}
-  playerObject: 0x8006cb10 | 0, // g_playerObject (the dedicated 0x33C-byte object)
-  pool: 0x8006cb14 | 0, // the 0x60 x 0x23C object pool
-  player: 0x8005f38c | 0, // g_player
-  currentObject: 0x8006cb60 | 0, // g_goolCurrentObject
-  frameCount: 0x8006cb64 | 0, // g_frameCount
-  globals: 0x8006cb70 | 0, // GOOL globals (opcodes 0x1F / 0x20)
-  updateMask: 0x8006cb94 | 0, // g_updateMask
-  updateMaskNext: 0x8006cb80 | 0, // g_updateMaskNext (GOOL g[4]): frame_end copies it to g_updateMask
-  entityFlags: 0x8006b1c4 | 0, // g_entityFlags, by entity ID
-  pageCount: 0x800675b0 | 0, // nsf_open's page buffers: count, then 0x2C-byte records (+4 u16 state, 1 = free; +0xF refs)
-  pageCount2: 0x80067950 | 0, // its 37 virtual pages, same records
-  entityRecords: 0x8006935c | 0, // g_entityRecords: u16 level << 9 | entity, 0-terminated, holes 1 (kept across levels)
-  currentZone: 0x800608cc | 0, // g_currentZone
-  nextLevelId: 0x8005f3f0 | 0, // g_nextLevelId
-  levelId: 0x8005f3ec | 0, // g_levelId
-  spawnIndex: 0x8006cd7c | 0, // g_spawnIndex
-  gameTimer: 0x80060944 | 0, // g_gameTimer: +1 per frame in frame_end (800164AC); 8005F180 is g_paused
-  paused: 0x8005f180 | 0, // g_paused (gp+4): main_loop's pause
-  pauseObject: 0x8006cba0 | 0, // g_pauseObject (GOOL g[12]): the pause screen, DispC subtype 4
-  rand: 0x8005f29c | 0, // opcode 0x10's two seed words
-  refToggle: 0x8005f290 | 0, // gool_operand_ref_c's scratch slot toggle (slots 1F800040 / 1F800044)
-  refToggle2: 0x8005f298 | 0, // FUN_80036E30's toggle; its slot pointer is at 8005F294
-  sinTable: 0x8005bcb0 | 0, // quarter-wave sine, 0x401 halfwords (8003A9B8, 8003D2EC, 8003D360)
-  atanTable: 0x8005dfcc | 0, // atan2 8004F078
-  padState: 0x80069944 | 0, // pad records, 0x4C bytes each (FUN_80036FAC)
-  padDirections: 0x8005b440 | 0,
-  opcodeTable: 0x8005c514 | 0, // g_goolOpcodeTable, 0x4F handlers
+  levelHeader: 0x80061044 | 0, // g_nsfState[5]: the NSD level header
+  objectLists: 0x80068ea0 | 0, // g_objectLists: 8 list headers {2, head}
+  freeList: 0x80068ee0 | 0, // free objects {2, head}
+  playerObject: 0x80068e98 | 0, // g_playerObject (the dedicated 0x33C-byte object)
+  pool: 0x80068e9c | 0, // the 0x60 x 0x23C object pool
+  player: 0x80060a90 | 0, // g_player
+  currentObject: 0x80068ee8 | 0, // g_goolCurrentObject
+  frameCount: 0x80068eec | 0, // g_frameCount
+  globals: 0x80068ef8 | 0, // GOOL globals (opcodes 0x1F / 0x20)
+  updateMask: 0x80068f1c | 0, // g_updateMask
+  updateMaskNext: 0x80068f08 | 0, // g_updateMaskNext (GOOL g[4]): frame_end copies it to g_updateMask
+  entityFlags: 0x8006b688 | 0, // g_entityFlags, by entity ID
+  pageCount: 0x80061058 | 0, // nsf_open's page buffers: count, then 0x2C-byte records (+4 u16 state, 1 = free; +0xF refs)
+  pageCount2: 0x800613f8 | 0, // its 37 virtual pages, same records
+  entityRecords: 0x8006aee8 | 0, // g_entityRecords: u16 level << 9 | entity, 0-terminated, holes 1 (kept across levels)
+  currentZone: 0x80065d5c | 0, // g_currentZone
+  nextLevelId: 0x80060ac0 | 0, // g_nextLevelId
+  levelId: 0x80060abc | 0, // g_levelId
+  spawnIndex: 0x80069104 | 0, // g_spawnIndex
+  gameTimer: 0x80069034 | 0, // g_gameTimer: +1 per frame in frame_end (800164AC); 8005F180 is g_paused
+  paused: 0x8006087c | 0, // g_paused (gp+4): main_loop's pause
+  pauseObject: 0x80068f28 | 0, // g_pauseObject (GOOL g[12]): the pause screen, DispC subtype 4
+  rand: 0x80060a2c | 0, // opcode 0x10's two seed words
+  refToggle: 0x80060a20 | 0, // gool_operand_ref_c's scratch slot toggle (slots 1F800040 / 1F800044)
+  refToggle2: 0x80060a28 | 0, // FUN_80036E30's toggle; its slot pointer is at 8005F294
+  sinTable: 0x8005c91c | 0, // quarter-wave sine, 0x401 halfwords (8003A9B8, 8003D2EC, 8003D360)
+  atanTable: 0x8005f6b8 | 0, // atan2 8004F078
+  padState: 0x80065bf0 | 0, // pad records, 0x4C bytes each (FUN_80036FAC)
+  padDirections: 0x8005bf00 | 0,
+  opcodeTable: 0x8005d120 | 0, // g_goolOpcodeTable, 0x4F handlers
 };
 /** entity_spawn's box stacking state (cleared by entity_spawn_queue_run 8001A23C). */
 const BOX = {
-  lastObject: 0x8006cdf0 | 0,
-  missing: 0x8006cdf4 | 0,
-  lastEntity: 0x8006cdf8 | 0,
+  lastObject: 0x80069210 | 0,
+  missing: 0x80069214 | 0,
+  lastEntity: 0x80069218 | 0,
 };
 /**
  * The checkpoint records and the state around them (checkpoint_save 8002F34C, level_restore_checkpoint 8002F6C8).
- * A record is 0x1060 bytes: +0 the player's position, angles and scale (9 words; angles 0), +0x24 the zone's EID,
+ * A record is 0xC6C bytes in Crash 3 (checkpoint_save 8002FF3C): +0 the player's position, angles and scale (9 words; angles 0), +0x24 the zone's EID,
  * +0x28 the camera path's index (its property 0x173), +0x2C the camera progress, +0x30 the level ID, +0x34 1 for a
- * level start, +0x38 the checkpoint's number (its entity's property 0x288, −1 for none), +0x3C the 0x400 entity flags,
- * +0x103C 8006CC68, +0x1040 the bitmap of the pages in use. Record 1 (800619B8) is the bonus-round record.
+ * level start, +0x38 the checkpoint's number (its entity's property 0x288, −1 for none), +0x3C g[170]
+ * (Crash 3 800691A0), +0x48 the 0x300 entity flags, +0xC48 g[62] (Crash 3 80068FF0), +0xC4C the bitmap of the pages in
+ * use. Record 1 (Crash 3 80066A44) is the bonus-round record.
  */
 const CK = {
-  records: 0x80060958 | 0,
-  size: 0x1060,
-  bonus: 0x800619b8 | 0,
-  deaths: 0x80069718 | 0, // per level two words of 4-bit death counts, one per checkpoint number (kept across levels)
-  override: 0x8006cc84 | 0, // GOOL g[69]: > 0 places the record at 8006CD08 and marks that entity done on a restore
-  overridePos: 0x8006cd08 | 0,
-  checkpointDeaths: 0x8006cdb8 | 0, // GOOL g[146]: the death count at the last checkpoint << 8
-  checkpointNumber: 0x8006cdb4 | 0, // GOOL g[145]
-  sinceCheckpoint: 0x8006cc68 | 0,
-  deathsInRow: 0x8006cc00 | 0,
-  restores: 0x8006cb84 | 0,
-  restoresHere: 0x8006cd20 | 0,
-  fade: 0x8006cd18 | 0, // GOOL g[106], the screen fade (frame_end 8001645C)
-  fadeStep: 0x8006cd1c | 0,
-  fadeShades: 0x8005b500 | 0, // 17 bytes: the fade's subtract (or add) level by fade >> 4
+  records: 0x80065dd8 | 0,
+  size: 0xc6c,
+  kept: 0x3c, flags: 0x48, since: 0xc48, pages: 0xc4c, // offsets in a record
+  flagCount: 0x300, // words of g_entityFlags
+  keptGlobal: 0x800691a0 | 0,
+  noDeath: 0x800691ac | 0, // not 0: the next restore does not count a death (Crash 3 800302AC)
+  bonus: 0x80066a44 | 0,
+  deaths: 0x8006c2d8 | 0, // per level two words of 4-bit death counts, one per checkpoint number (kept across levels)
+  override: 0x8006900c | 0, // GOOL g[69]: > 0 places the record at 8006CD08 and marks that entity done on a restore
+  overridePos: 0x80069090 | 0,
+  checkpointDeaths: 0x80069140 | 0, // GOOL g[146]: the death count at the last checkpoint << 8
+  checkpointNumber: 0x8006913c | 0, // GOOL g[145]
+  sinceCheckpoint: 0x80068ff0 | 0,
+  deathsInRow: 0x80068f88 | 0,
+  restores: 0x80068f0c | 0,
+  restoresHere: 0x800690a8 | 0,
+  fade: 0x800690a0 | 0, // GOOL g[106], the screen fade (frame_end 8001645C)
+  fadeStep: 0x800690a4 | 0,
+  fadeShades: 0x8005c000 | 0, // 17 bytes: the fade's subtract (or add) level by fade >> 4
 };
 /** What the checkpoint save and restore need from the game camera (gamecamera.ts, through player.ts). */
 export interface CheckpointCamera {
@@ -109,11 +115,13 @@ export interface LevelCarry {
 }
 /** Demo playback: 8006CD14 0 none, 2 playing, 3 waiting (the pad reads nothing), 4 ending. */
 const DEMO = {
-  mode: 0x8006cd14 | 0, // GOOL g[105]
-  pending: 0x8005f388 | 0, // g_pendingDemo: the PBAK entry to start
-  data: 0x8005f3d8 | 0, // its item
-  at: 0x8005f374 | 0, // the next record
-  caption: 0x8006cca0 | 0, // GOOL g[76]: the caption object
+  // the PBAK item after its checkpoint record: clock, box (6 words), the first dt, the records
+  clock: 0x10 + 0xc6c, box: 0x14 + 0xc6c, dt: 0x2c + 0xc6c, records: 0x30 + 0xc6c,
+  mode: 0x8006909c | 0, // GOOL g[105]
+  pending: 0x80060a64 | 0, // g_pendingDemo: the PBAK entry to start
+  data: 0x80060a88 | 0, // its item
+  at: 0x80060a60 | 0, // the next record
+  caption: 0x80069028 | 0, // GOOL g[76]: the caption object
 };
 const NO_ENTRY = 0x6396347f;
 /**
@@ -254,10 +262,10 @@ export class GoolRuntime {
     ram.w32(G.globals, ram.r32(header + 8) << 8);
     // the zone render defaults FUN_80020A24 sets (draw kinds 3 for models and 4 for sprites, render mode 1; the
     // other zone setups, FUN_800214D0 and the like, are not ported)
-    ram.w32(0x80062ae4 | 0, 3);
-    ram.w32(0x80062ae0 | 0, 4);
-    ram.w32(0x80062acc | 0, 1);
-    ram.w32(0x80062adc | 0, 3);
+    ram.w32(0x80067a34 | 0, 3);
+    ram.w32(0x80067a30 | 0, 4);
+    ram.w32(0x80067a1c | 0, 1);
+    ram.w32(0x80067a2c | 0, 4);
     this.physics = new ObjectPhysics(this);
     this.solids = new SolidObjects(this, this.physics);
     // zdat_level_start's demo part comes before level_preload_common_gool, whose fade in depends on g_gameMode
@@ -274,11 +282,11 @@ export class GoolRuntime {
    */
   private preloadCommon(): void {
     const ram = this.ram;
-    ram.w32(0x8006cba0 | 0, 0);
+    ram.w32(0x80068f28 | 0, 0);
     const level = ram.r32(G.levelId);
     if (level < 0x28 || (level > 0x29 && (level > 0x3c || level < 0x3b))) {
       const list = G.objectLists + 8;
-      for (const [at, subtype] of [[0x8006cb8c, 0], [0x8006cb88, 1], [0x8006cba8, 5], [0x8006cbe4, 0x16]]) {
+      for (const [at, subtype] of [[0x80068f14, 0], [0x80068f10, 1], [0x80068f30, 5], [0x80068f6c, 0x16]]) {
         ram.w32(at | 0, this.spawn(list, 4, subtype, 0, 0, false));
       }
       const header = ram.r32(G.levelHeader);
@@ -301,12 +309,12 @@ export class GoolRuntime {
     ram.w32(G.playerObject, player);
     ram.w32(G.currentObject, 0);
     ram.w32(G.frameCount, 0);
-    ram.w32(player + 8, 0x8006df7c);
+    ram.w32(player + 8, 0x80069c48);
     ram.w32(G.freeList, 2);
     ram.w32(G.freeList + 4, pool);
     for (let i = 0; i < POOL_SIZE; i++) {
       const o = pool + i * OBJ_SIZE;
-      ram.w32(o + 8, 0x8006dfe8 + i * 0x30);
+      ram.w32(o + 8, 0x80069cb4 + i * 0x30);
       ram.w32(o, 0);
       ram.w32(o + 0x44, G.freeList);
       ram.w32(o + 0x4c, 0);
@@ -579,10 +587,11 @@ export class GoolRuntime {
     ram.w32(obj + 0xf8, this.propCount(item, 0x4b) << 8);
     this.pathEval(obj, 0, obj + 0x60);
     if (obj === ram.r32(G.player)) {
-      const s = ram.r32(G.levelHeader) + ram.r32(G.spawnIndex) * 0x18;
-      ram.w32(obj + 0x60, ram.r32(s + 0x1e8));
-      ram.w32(obj + 0x64, ram.r32(s + 0x1ec));
-      ram.w32(obj + 0x68, ram.r32(s + 0x1f0));
+      // the spawn record's position (Crash 3 entity_spawn 80019CE4: level header +0x2E8)
+      const s = ram.r32(G.levelHeader) + SPAWNS + ram.r32(G.spawnIndex) * SPAWN_SIZE;
+      ram.w32(obj + 0x60, ram.r32(s + 0xc));
+      ram.w32(obj + 0x64, ram.r32(s + 0x10));
+      ram.w32(obj + 0x68, ram.r32(s + 0x14));
       // at a level start (no level change pending) the start is checkpoint record 0 (8001970C)
       if (ram.r32(G.nextLevelId) === -1) {
         ram.w32(CK.override, -1);
@@ -618,15 +627,14 @@ export class GoolRuntime {
   }
 
   /**
-   * zdat_level_start (8001F9C4): the spawn record the level starts from (g_spawnIndex 8006CD7C), written there and
-   * returned with the camera progress to start at.
-   * - In the warp room (level 2): record 4 while g[90] (8006CCD8) has 1; else the level Crash came from, g[89]
-   *   (8006CCD4) or, when that is 99, g[20] (8006CBC0), shifted down 8 (99, a new game, stays 99: 8001FAA8 branches
-   *   past the shift), a few levels mapped to others (the bosses, by g[27] 8006CBDC's bits and g[10] 8006CB98 = 0x300),
-   *   looked up in the table at 8005B914: its position + 1 is the record; not in it, record 3.
+   * Crash 3's ldat_level_start (80021084): the spawn record the level starts from (g_spawnIndex, Crash 3 80069104),
+   * written there and returned with the camera progress to start at.
+   * - In the warp room (level 2): record 2 while g[90] has 1; else the level Crash came from, g[89] or, when that is
+   *   99, g[20], shifted down 8 (99, a new game, stays 99), looked up in the byte pairs {level, record} at Crash 3
+   *   8005C5E8, which a negative level ends; not in it, record 1.
    * - Elsewhere the index stays as set (scripts set it, g[131], before a level switch).
    * - An index past the last record is 0.
-   * - g_entityFlags (8006B1C4, 0x1000 bytes) cleared and the level's saved records marked (entity_flags_mark_level).
+   * - g_entityFlags (Crash 3 8006B688, 0xC00 bytes) cleared and the level's saved records marked (entity_flags_mark_level).
    * - With 8005F1F4 = 1 (cleared), the record takes checkpoint record 0's zone and path (80060958 +0x24 / +0x28) and
    *   the camera its progress (+0x2C).
    */
@@ -635,89 +643,89 @@ export class GoolRuntime {
     const header = ram.r32(G.levelHeader);
     let index = ram.r32(G.spawnIndex);
     if (ram.r32(header + 8) === 2) {
-      if (ram.r32(0x8006ccd8 | 0) & 1) index = 4;
-      else {
-        index = 1;
-        let level = ram.r32(0x8006ccd4 | 0);
-        if (level === 99) level = ram.r32(0x8006cbc0 | 0);
-        // 99, no level, stays 99 (the branch at 8001FAA8 skips the shift) and is in no table: record 3
+      index = 2;
+      if (!(ram.r32(0x80069060 | 0) & 1)) {
+        let level = ram.r32(0x8006905c | 0);
+        if (level === 99) level = ram.r32(0x80068f48 | 0);
         if (level !== 99) level >>= 8;
-        const bits = ram.r32(0x8006cbdc | 0), boss = ram.r32(0x8006cb98 | 0) === 0x300;
-        // the jump table at 800102EC (levels 3 to 0x27)
-        if (level === 3) level = bits & 8 || boss ? 0xd : 0x21;
-        else if (level === 6) level = bits & 0x40 || boss ? 0x11 : 0x1e;
-        else if (level === 7) level = 0x10;
-        else if (level === 8) level = bits & 0x100 || boss ? 0x21 : 0x11;
-        else if (level === 9) level = bits & 0x200 || boss ? 0x10 : 0xd;
-        else if (level === 0x25) level = 0x17;
-        else if (level === 0x27) level = 0xd;
-        let found = false;
-        for (let a = 0x8005b914; ; a += 4) {
-          const v = ram.r32(a | 0);
-          if (v < 0) break;
-          if (v === level) {
-            found = true;
-            break;
-          }
-          index++;
+        index = 1;
+        const s8 = (a: number) => (ram.u8at(a) << 24) >> 24;
+        for (let a = 0x8005c5e8 | 0; s8(a) >= 0; a += 2) {
+          if (s8(a) !== level) continue;
+          index = s8(a + 1);
+          break;
         }
-        if (!found) index = 3;
       }
     }
     if (ram.r32(header) <= index) index = 0;
     ram.w32(G.spawnIndex, index);
     // g_entityFlags cleared, the level's saved entity records marked (entity_flags_mark_level 8001F858); then
     // FUN_8001798C resets the camera's globals (H 0x120, its matrices), which the game camera here keeps itself
-    for (let i = 0; i < 0x1000; i += 4) ram.w32(G.entityFlags + i, 0);
+    for (let i = 0; i < CK.flagCount; i++) ram.w32(G.entityFlags + 4 * i, 0);
     this.markLevel(ram.r32(header + 8));
     let progress = 0;
-    if (ram.r32(0x8005f1f4 | 0) === 1) {
+    if (ram.r32(0x80060928 | 0) === 1) {
       const record = header + SPAWNS + index * SPAWN_SIZE;
-      ram.w32(record, ram.r32(0x8006097c | 0));
-      ram.w32(0x8005f1f4 | 0, 0);
-      ram.w32(record + 4, ram.r32(0x80060980 | 0));
-      progress = ram.r32(0x80060984 | 0);
+      ram.w32(record, ram.r32(0x80065dfc | 0));
+      ram.w32(0x80060928 | 0, 0);
+      ram.w32(record + 4, ram.r32(0x80065e00 | 0));
+      progress = ram.r32(0x80065e04 | 0);
     }
     return { index, progress };
   }
 
   /**
-   * game_globals_init (8002EFE4), once when main_loop starts: the game's lasting globals, g_gameMode 0, then
-   * FUN_8002F0DC(1), a new game.
+   * Crash 3's game_globals_init (8002FBD0), once when main_loop starts: the game's lasting globals, g_gameMode 0, then
+   * a new game. Two values of Crash 2's kept apart (addr.ts) are set here too, as its program file has them.
    */
   private gameGlobalsInit(): void {
     const ram = this.ram;
-    ram.w32(0x8006cbc0 | 0, 99);
-    ram.w32(0x8006cbbc | 0, -1);
-    ram.w32(0x8006cbb8 | 0, 7);
-    ram.w32(0x8006cbf8 | 0, 0x100);
-    ram.w32(0x8006cbfc | 0, 0x100);
-    ram.w32(0x8006cbec | 0, 0x400);
-    ram.w32(0x8006ccec | 0, 1);
-    ram.w32(0x8006cdd0 | 0, 0x80);
-    ram.w32(0x8006cdd4 | 0, 0x80);
-    for (const a of [0x8006cbc4, 0x8006cbf0, 0x8006cbf4, 0x8006cc80, 0x8006cd24, 0x8006cd3c, 0x8006ccf0, 0x8006cde8,
-      0x8006cdcc, 0x8006cdd8, 0x8006cddc]) ram.w32(a | 0, 0);
-    ram.w32(0x8006cde0 | 0, 0xff);
-    ram.w32(0x8006cde4 | 0, 0xff);
-    ram.w32(0x8006cbb4 | 0, 0); // g_gameMode
+    ram.w32(0x80068f48 | 0, 99);
+    ram.w32(0x80068f40 | 0, 7);
+    ram.w32(0x80068f44 | 0, -1);
+    ram.w32(0x80069074 | 0, 0x2a);
+    ram.w32(0x800691f4 | 0, -1);
+    for (const a of [0x80069008, 0x800690ac, 0x80069078, 0x80069170, 0x800691ec, 0x80069154]) ram.w32(a | 0, 0);
+    for (let i = 0; i < 0x2d0; i += 4) ram.w32((0x8006b0e8 + i) | 0, 0);
+    ram.w32(0x80068f3c | 0, 0); // g_gameMode
+    ram.w32(crash2(0x8005f210), 10); // the wave phases' step and size
+    ram.w32(crash2(0x8005f214), 0x7f);
+    ram.w32(crash2(0x8005f268), 1); // the memory card's new-card flag and last flags and state
+    ram.w32(crash2(0x8005f26c), -1);
+    ram.w32(crash2(0x8005f270), -1);
     this.newGame();
   }
 
-  /** FUN_8002F0DC(1): a new game: the progress globals, the box records (80069718) and saved entity records cleared. */
+  /** Crash 3's game_options_reset (8002FC50): volumes, screen and stick settings. */
+  private optionsReset(): void {
+    const ram = this.ram;
+    ram.w32(0x80068f80 | 0, 0x100);
+    ram.w32(0x80068f84 | 0, 0xc0);
+    ram.w32(0x80068f74 | 0, 0x400);
+    ram.w32(0x80069158 | 0, 0x80);
+    ram.w32(0x8006915c | 0, 0x80);
+    for (const a of [0x80068f78, 0x80068f7c, 0x80068f4c, 0x80069160, 0x80069164]) ram.w32(a | 0, 0);
+    ram.w32(0x80069168 | 0, 0xff);
+    ram.w32(0x8006916c | 0, 0xff);
+  }
+
+  /** Crash 3's game_new (8002FCA0)(1): the options, the progress globals, the deaths and saved entity records cleared. */
   newGame(): void {
     const ram = this.ram;
-    for (const a of [0x8006cd7c, 0x8006cd20, 0x8006cb84, 0x8006cc00, 0x8006cd40, 0x8006cbd4, 0x8006cbd8, 0x8006cbdc,
-      0x8006cbe0, 0x8006cc28, 0x8006cc2c, 0x8006cda4, 0x8006cda8, 0x8006cdc8, 0x8006cc50, 0x8006cc54, 0x8006cc30,
-      0x8006cc34, 0x8006ccd8, 0x8006cb98, 0x8006cc6c, 0x8006cc70, 0x8006cc88, 0x8006cc8c, 0x8006cdb8, 0x8006cbcc]) ram.w32(a | 0, 0);
-    ram.w32(0x8006cc84 | 0, -1);
-    ram.w32(0x8006cbc0 | 0, 99);
-    ram.w32(0x8006ccd4 | 0, 99);
-    ram.w32(0x8006cdb4 | 0, -1);
-    ram.w32(0x8006cbd0 | 0, ram.r32(0x8006cbec | 0));
+    this.optionsReset();
+    for (const a of [0x80069104, 0x800690a8, 0x80068f0c, 0x80068f88, 0x800690c8, 0x80068f5c, 0x80068f60, 0x80068f64,
+      0x80068f68, 0x80068fb0, 0x80068fb4, 0x8006912c, 0x80069130, 0x800691b4, 0x800691b8, 0x800691bc, 0x800691c0,
+      0x80069150, 0x80069178, 0x80068fd8, 0x80068fdc, 0x80068fb8, 0x80068fbc, 0x800691c4, 0x800691c8, 0x800691cc,
+      0x800691d0, 0x80069060, 0x80068f20, 0x80068ff4, 0x80068ff8, 0x80069010, 0x80069014, 0x80069140, 0x800690dc,
+      0x800690e0, 0x800690e4, 0x80068f54]) ram.w32(a | 0, 0);
+    ram.w32(0x80068f48 | 0, 99);
+    ram.w32(0x8006905c | 0, 99);
+    ram.w32(0x8006900c | 0, -1);
+    ram.w32(0x8006913c | 0, -1);
+    ram.w32(0x80068f58 | 0, ram.r32(0x80068f74 | 0));
     for (let i = 0; i < 0x200; i += 4) {
-      ram.w32((0x80069718 | 0) + i, 0);
-      ram.w32(G.entityRecords + i, 0);
+      ram.w32((0x8006c2d8 + i) | 0, 0);
+      ram.w32((0x8006aee8 + i) | 0, 0);
     }
   }
 
@@ -732,7 +740,7 @@ export class GoolRuntime {
     const ram = this.ram;
     let next = ram.r32(G.nextLevelId);
     if (next === -1) {
-      const mode = ram.r32(0x8006cbb4 | 0);
+      const mode = ram.r32(0x80068f3c | 0);
       if (ram.r32(ram.r32(G.levelHeader) + 8) !== 2 && (mode === 0x200 || mode === 0x300 || mode === 0x400)) {
         next = 0x3b;
         ram.w32(G.nextLevelId, next);
@@ -752,11 +760,11 @@ export class GoolRuntime {
   leaveLevel(level: number, reload: boolean): LevelCarry {
     const ram = this.ram;
     this.broadcast(0, 0x2900, 0, 0, 0);
-    ram.w32(0x8005f1f4 | 0, reload ? 1 : 0);
-    ram.w32(0x800675ac | 0, 2);
+    ram.w32(0x80060928 | 0, reload ? 1 : 0);
+    ram.w32(0x80061054 | 0, 2);
     ram.w32(G.paused, 0);
-    ram.w32(0x8005f3b8 | 0, 0);
-    if (level === 2 || (level - 0x3b) >>> 0 < 2) ram.w32(0x8006cb98 | 0, ram.r32(0x8006cbb4 | 0));
+    ram.w32(0x80060a94 | 0, 0);
+    if (level === 2 || (level - 0x3b) >>> 0 < 2) ram.w32(0x80068f20 | 0, ram.r32(0x80068f3c | 0));
     // nsf_close's FUN_800162FC: the warp room's card manager goes (FUN_800363D0), keeping the new-card flag
     if (ram.r32(G.levelId) === 2) this.card.free();
     // and the VIDO type's slot 4 (FUN_80027B9C): the streams go (the engine puts back the texture pages they drew in)
@@ -1263,12 +1271,12 @@ export class GoolRuntime {
   frame(): void {
     const ram = this.ram;
     ram.w32(G.frameCount, Math.floor((this.clock >>> 0) / 0x22)); // gool_update_all: g_curFrame+0xC / 0x22
-    ram.w32(0x8006ccac | 0, ram.r32(G.gameTimer)); // g[79] (8001C2DC): what swings and rides by the timer (crates, platforms)
+    ram.w32(0x80069034 | 0, ram.r32(G.gameTimer)); // g[79] (8001C2DC): what swings and rides by the timer (crates, platforms)
     // gool_scratchpad_setup 80019F08: dt (the previous frame's: 0x22, or what a demo recorded) clamped to 0x66
-    ram.w32(SP.dt, Math.min(ram.r32(ram.r32(P.prevFrame) + 0x14) >>> 0, 0x66));
+    ram.w32(SP.dt, Math.min(ram.r32(ram.r32(P.prevFrame) + 0x18) >>> 0, 0x66));
     ram.w32(SP.timer, ram.r32(G.gameTimer));
     ram.w32(SP.globals, G.globals);
-    for (let i = 0; i < 0x4f; i++) ram.w32(SP.tableCopy + 4 * i, ram.r32(G.opcodeTable + 4 * i));
+    for (let i = 0; i < 0x52; i++) ram.w32(SP.tableCopy + 4 * i, ram.r32(G.opcodeTable + 4 * i));
     ram.w32(SP.table, SP.tableCopy);
     this.solids.reset(); // gool_frame_reset? 8002CA98
     this.drawn = [];
@@ -1324,7 +1332,7 @@ export class GoolRuntime {
     const demo = demos.find((e) => entryName(e.eid)[2] === digit);
     if (!demo) throw new Error(`demo ${digit} of this level is missing`);
     ram.w32(DEMO.pending, demo.eid);
-    ram.w32(0x800675ac | 0, -1);
+    ram.w32(0x80061054 | 0, -1);
     ram.w32(DEMO.mode, 3);
   }
 
@@ -1333,14 +1341,14 @@ export class GoolRuntime {
    * caption (DispC subtype 8, at 0, 0x6400, which keeps itself in g[76] 8006CCA0), then FUN_8002FCF8: mode 2, the
    * read position 8005F374 at the first record, 8005F220 = its random seed, g_gameTimer, the clock, the player's box
    * and the checkpoint record (at +0x10) it was recorded from.
-   * The item: records (+0), seed (+4), level (+8), g_gameTimer (+0xC), checkpoint record (+0x10, 0x1060 bytes), clock
-   * (+0x1070), box (+0x1074), the first dt (+0x108C), then per frame the clock and the held buttons (+0x1090).
+   * The item: records (+0), seed (+4), level (+8), g_gameTimer (+0xC), checkpoint record (+0x10, 0xC6C bytes in
+   * Crash 3), clock (+0xC7C), box (+0xC80), the first dt (+0xC98), then per frame the clock and the held buttons (+0xC9C).
    */
   demoStart(): void {
     const ram = this.ram;
     const player = ram.r32(G.player);
     if (!this.demoReady || !player || ram.r32(DEMO.pending) === NO_ENTRY) return;
-    ram.w32(0x800675ac | 0, 0);
+    ram.w32(0x80061054 | 0, 0);
     const base = ram.r32(this.resolve(DEMO.pending) + 0x10);
     ram.w32(DEMO.pending, NO_ENTRY);
     ram.w32(DEMO.data, base);
@@ -1350,16 +1358,16 @@ export class GoolRuntime {
     this.spawn(G.objectLists + 8, 4, 8, 2, argv, true);
     this.releaseScratch(2);
     ram.w32(DEMO.mode, 2);
-    ram.w32(DEMO.at, base + 0x1090);
-    ram.w32(0x8005f220 | 0, ram.r32(base + 4));
+    ram.w32(DEMO.at, base + DEMO.records);
+    ram.w32(0x800609d4 | 0, ram.r32(base + 4));
     ram.w32(G.gameTimer, ram.r32(base + 0xc));
-    this.clock = ram.r32(base + 0x1070);
+    this.clock = ram.r32(base + DEMO.clock);
     const data = ram.r32(player + 8);
-    for (let i = 0; i < 6; i++) ram.w32(data + 0x30 + 4 * i, ram.r32(base + 0x1074 + 4 * i));
+    for (let i = 0; i < 6; i++) ram.w32(data + 0x30 + 4 * i, ram.r32(base + DEMO.box + 4 * i));
     ram.w32(CK.override, -1);
     this.checkpointRestore(base + 0x10);
     ram.w32(CK.deathsInRow, 0);
-    ram.w32(0x8006cbf0 | 0, 0);
+    ram.w32(0x80068f78 | 0, 0);
   }
 
   /**
@@ -1376,11 +1384,11 @@ export class GoolRuntime {
     const mode = ram.r32(DEMO.mode);
     if (mode === 3) return 0;
     const base = ram.r32(DEMO.data);
-    const end = base + 0x1090 + 8 * ram.r32(base);
+    const end = base + DEMO.records + 8 * ram.r32(base);
     const caption = ram.r32(DEMO.caption);
     if (mode === 2) {
       const at = ram.r32(DEMO.at);
-      if (at === base + 0x1090) ram.w32(ram.r32(P.prevFrame) + 0x14, ram.r32(base + 0x108c));
+      if (at === base + DEMO.records) ram.w32(ram.r32(P.prevFrame) + 0x18, ram.r32(base + DEMO.dt));
       ram.w32(DEMO.at, at + 8);
       if ((held & 0x9f0 && connected) || at + 8 >= end) {
         ram.w32(DEMO.mode, caption ? 4 : 0);
@@ -1425,8 +1433,8 @@ export class GoolRuntime {
     const ram = this.ram;
     const paused = ram.r32(G.paused);
     const pauseObject = ram.r32(G.pauseObject);
-    if ((!(ram.r32(0x80069944 | 0) & 0x800) && (paused !== 1 || pauseObject !== 0)) ||
-      ram.r32(0x8006cd14 | 0) !== 0 || ram.r32(CK.fade) !== 0 || ram.r32(0x8006cc98 | 0) === 0) {
+    if ((!(ram.r32(0x80065bf0 | 0) & 0x800) && (paused !== 1 || pauseObject !== 0)) ||
+      ram.r32(0x8006909c | 0) !== 0 || ram.r32(CK.fade) !== 0 || ram.r32(0x80069020 | 0) === 0) {
       ram.w32(SND.pauseSignal, 0);
       return;
     }
@@ -1514,12 +1522,12 @@ export class GoolRuntime {
   private frameEnd(): void {
     const ram = this.ram;
     const mask = ram.r32(G.updateMask);
-    ram.w32(0x8006ccf0 | 0, ram.r32(0x8006ccf0 | 0) + 1); // g[96]: every frame, paused or not
+    ram.w32(0x80069078 | 0, ram.r32(0x80069078 | 0) + 1); // g[96]: every frame, paused or not
     if (ram.r32(G.paused) === 0 && mask & 0x1000) ram.w32(G.gameTimer, ram.r32(G.gameTimer) + 1);
     this.frameMask = mask;
-    this.undrawn = !this.demoReady || ram.r32(0x800675ac | 0) !== 0;
+    this.undrawn = !this.demoReady || ram.r32(0x80061054 | 0) !== 0;
     this.pictureShift = this.nextShift;
-    this.pictureCover = this.nextShift = ram.r32(0x8006cc94 | 0); // FUN_80016C58
+    this.pictureCover = this.nextShift = ram.r32(0x8006901c | 0); // FUN_80016C58
     this.backgroundFilled = (mask & 0x2000) !== 0;
     let fade = ram.r32(CK.fade);
     let drawn = 0;
@@ -1552,20 +1560,20 @@ export class GoolRuntime {
     // the memory card manager's step (FUN_800345C8) while g_updateMask has 0x200000 (CardC sets it); the game also
     // adds 0x22 to g_vsyncTicks then, which nothing here reads
     if (mask & 0x200000) this.card.update();
-    ram.w32(0x8006cc1c | 0, 0x11); // g[43]: the clock since the frame began (0x11 in a demo): one tick, never a slow frame
+    ram.w32(0x80068fa4 | 0, 0x11); // g[43]: the clock since the frame began (0x11 in a demo): one tick, never a slow frame
     // the clock: a demo's recorded one (8005F374), and the frame's dt from it (FUN_80016F04: 0x11, 0x22 or 0x33, longer
     // steps as they are). The clock runs on while a level loads, so the first frame's step is long. dt counts from
     // g_prevFrame, which stays the frame from before the load while 800675AC counts the frames not drawn
     const last = this.clock;
-    if (ram.r32(0x800675ac | 0) === 0) this.prevClock = last;
+    if (ram.r32(0x80061054 | 0) === 0) this.prevClock = last;
     this.clock = ram.r32(DEMO.mode) === 2 ? ram.r32(ram.r32(DEMO.at)) : (last + (this.demoReady ? 0x22 : LOAD_STEP)) | 0;
     const step = (this.clock - this.prevClock) | 0;
-    ram.w32(ram.r32(P.prevFrame) + 0x14, step < 0 ? 0x22 : step < 19 ? 0x11 : step < 36 ? 0x22 : step < 53 ? 0x33 : step);
+    ram.w32(ram.r32(P.prevFrame) + 0x18, step < 0 ? 0x22 : step < 19 ? 0x11 : step < 36 ? 0x22 : step < 53 ? 0x33 : step);
     // 800675AC counts the frames left before frame_end draws again after a level switch (2); once at 0, with
     // g_updateMask 0x40000 FUN_8002706C copies the full-screen stream's picture (VRAM x 0, y 264, its width x 240)
     // into the frame being drawn, under everything DrawOTag then draws (8004C644)
-    let wait = ram.r32(0x800675ac | 0);
-    if (wait > 0) ram.w32(0x800675ac | 0, --wait);
+    let wait = ram.r32(0x80061054 | 0);
+    if (wait > 0) ram.w32(0x80061054 | 0, --wait);
     this.screenCopy = wait === 0 && (mask & 0x40000) !== 0 && this.streams.screen !== 0;
     ram.w32(G.updateMask, ram.r32(G.updateMaskNext));
   }
@@ -1811,7 +1819,7 @@ export class GoolRuntime {
       if (!(o & 0x200) || !(o & 0x100)) {
         const t = ram.r32(G.refToggle2) === 0 ? 1 : 0;
         ram.w32(G.refToggle2, t);
-        const a = ram.r32(0x8005f294 | 0) + 4 * t;
+        const a = ram.r32(0x80060a24 | 0) + 4 * t;
         ram.w32(a, !(o & 0x200) ? (o << 23) >> 15 : (o << 24) >> 20);
         return a;
       }
@@ -2157,11 +2165,11 @@ export class GoolRuntime {
     r[R.s0] = this.s0; r[R.s1] = this.s1; r[R.s2] = this.s2; r[R.s3] = this.s3; r[R.s4] = this.s4;
     r[R.s5] = this.s5; r[R.s6] = this.s6; r[R.s7] = this.s7;
     r[R.fp] = SCRATCHPAD;
-    r[R.gp] = 0x8005f17c;
+    r[R.gp] = 0x80060878;
     r[R.sp] = this.cstack - 0x40;
     r[R.a0] = SP.tableCopy;
     r[R.a1] = w;
-    r[R.a3] = 0x8003aad4;
+    r[R.a3] = 0x800398e8;
     try {
       this.cpu.run(this.ram, this.s5);
     } catch (e) {
@@ -2227,7 +2235,7 @@ export class GoolRuntime {
   /** FUN_80036FAC: pad test (pad records at 80069944 are written by the input code, not ported yet). */
   private pad(w: number, pad: number): number {
     const ram = this.ram;
-    const p = G.padState + pad * 0x4c;
+    const p = G.padState + pad * 0x50;
     const held = ram.r32(p), pressed = ram.r32(p + 4), w8 = ram.r32(p + 8), wc = ram.r32(p + 12);
     const kind = (w >>> 12) & 3;
     let hit = 1;
@@ -2493,7 +2501,7 @@ export class GoolRuntime {
         const pos = [ram.r32(link + 0x60), ram.r32(link + 0x64), ram.r32(link + 0x68)];
         let out: number[];
         if (sub === 3) {
-          const angles = [0, 4, 8].map((o) => ram.r32((0x80010804 | 0) + o));
+          const angles = [0, 4, 8].map((o) => ram.r32(crash2(0x80010804) + o));
           const sc = ram.r32(ram.r32(data + 0x28) + 0x10);
           out = this.physics.localPoint(local, pos, angles, [ram.r32(sc), ram.r32(sc + 4), ram.r32(sc + 8)]);
         } else {
@@ -2569,7 +2577,7 @@ export class GoolRuntime {
     } else {
       const alt = sub === 5 || sub === 3;
       const zone = ram.r32(obj + 0x18) || ram.r32(G.currentZone);
-      const side = (ram.r32(ram.r32(zone + 0x10) + 0x29c) & 1) !== 0;
+      const side = (ram.r32(ram.r32(zone + 0x10) + 0x2dc) & 1) !== 0;
       world.groundLight(obj, pos, (side ? 2 : 1) | (alt ? 4 : 0), (sub - 4) >>> 0 > 1);
       p = pos;
       result = 64;
@@ -2818,7 +2826,7 @@ export class GoolRuntime {
   private recordAdd(id: number): void {
     const ram = this.ram;
     const key = ((id >> 8) | (ram.r32(ram.r32(G.levelHeader) + 8) << 9)) & 0xffff;
-    if (ram.r32(ram.r32(ram.r32(G.currentZone) + 0x10) + 0x29c) & 0x2000) return;
+    if (ram.r32(ram.r32(ram.r32(G.currentZone) + 0x10) + 0x2dc) & 0x2000) return;
     let a = G.entityRecords, hole = 0;
     for (; ram.u16(a) !== 0; a += 2) {
       if (ram.u16(a) === key) return;
@@ -2854,7 +2862,7 @@ export class GoolRuntime {
       if (ram.r32(o + 0xb8) || !ram.r32(o) || ram.r32(o + 0x18) !== z) return;
       if (ram.r32(o + 0xac) & 0x1000000 || ram.r32(o + 0x100) & 0x40000) return;
       this.sendEvent(0, o, 0x1a00, 0, 0);
-      if (ram.r32(o + 0x18) === z || ram.r32(0x800608d0 | 0) === -1) this.kill(o, false);
+      if (ram.r32(o + 0x18) === z || ram.r32(0x80065d60 | 0) === -1) this.kill(o, false);
     });
   }
 
@@ -2870,9 +2878,9 @@ export class GoolRuntime {
    */
   wavePhases(reset: boolean): void {
     const ram = this.ram;
-    const step = ram.r32(0x8005f210 | 0), size = ram.r32(0x8005f214 | 0);
+    const step = ram.r32(crash2(0x8005f210)), size = ram.r32(crash2(0x8005f214));
     for (let i = 0; i < 16; i++) {
-      const at = (0x8005f4ac + 4 * i) | 0;
+      const at = (crash2(0x8005f4ac) + 4 * i) | 0;
       if (reset) ram.w32(at, Math.trunc((size + 1) / 8) * i - size);
       else {
         if (ram.r32(G.paused) === 0) {
@@ -2886,18 +2894,19 @@ export class GoolRuntime {
   }
 
   /**
-   * FUN_8002F228(fresh): the state of one attempt at the level, from level_preload_common_gool (fresh) and the
+   * FUN_8002F228(fresh) (Crash 3 attempt_reset 8002FDC4): the state of one attempt at the level, from level_preload_common_gool (fresh) and the
    * restore. object_world_collide(0, 0, 0) has nothing kept here to reset; world_wave_phases_update(1) resets the
    * wave phases (8002F30C).
    */
   private attemptReset(fresh: boolean): void {
     const ram = this.ram;
     this.wavePhases(true);
-    for (const a of [0x8006cc94, 0x8006cc68, 0x8006cc74, 0x8006cd68, 0x8006cd90, 0x80068fe4]) ram.w32(a | 0, 0);
-    if (ram.r32(0x8006cd14 | 0) !== 2) ram.w32(0x8006cca0 | 0, 0);
-    ram.w32(0x8006cc98 | 0, 1);
+    for (const a of [0x8006901c, 0x80068ff0, 0x800690f0, 0x80069118, CK.noDeath, 0x80068e40]) ram.w32(a | 0, 0);
+    if (ram.r32(0x8006909c | 0) !== 2) ram.w32(0x80069028 | 0, 0);
+    ram.w32(0x80069020 | 0, 1);
     if (fresh) {
-      for (const a of [0x8006cd9c, 0x8006cda0, CK.restores, CK.deathsInRow, 0x8006cd40, CK.restoresHere, CK.checkpointNumber]) {
+      for (const a of [0x80069124, 0x80069128, CK.restores, CK.deathsInRow, 0x80068f38, 0x800690c8,
+        CK.restoresHere, CK.checkpointNumber, CK.keptGlobal, 0x8006907c, 0x800690b0, 0x800690c4, 0x800691e0]) {
         ram.w32(a | 0, 0);
       }
       ram.w32(CK.override, -1);
@@ -2905,7 +2914,7 @@ export class GoolRuntime {
       ram.w32(CK.checkpointDeaths, (ram.r32(CK.deaths + level * 8) & 0xf) << 8);
     }
     ram.w32(CK.fadeStep, 0x20);
-    if (ram.r32(0x8006cbb4 | 0) !== 0x600) ram.w32(CK.fade, 0x120); // g_gameMode (8006CBB4) 0x600 keeps its fade
+    if (ram.r32(0x80068f3c | 0) !== 0x600) ram.w32(CK.fade, 0x120); // g_gameMode (8006CBB4) 0x600 keeps its fade
   }
 
   /** The 4-bit death count of checkpoint `n` in level `level` (80069718), and its word. */
@@ -2929,7 +2938,7 @@ export class GoolRuntime {
       this.count("checkpoint_save: no current zone");
       return;
     }
-    if (ram.r32(ram.r32(zone + 0x10) + 0x29c) & 0x2000) return;
+    if (ram.r32(ram.r32(zone + 0x10) + 0x2dc) & 0x2000) return;
     if (mode === 0) {
       const player = ram.r32(G.player);
       this.sendEvent(obj, player, 0x4400, 0, 0);
@@ -2967,17 +2976,18 @@ export class GoolRuntime {
           ram.w32(CK.checkpointNumber, n);
         }
       }
-      this.pagesInUse(rec + 0x1040);
+      this.pagesInUse(rec + CK.pages);
     }
     if (mode === 2) {
-      ram.w32(rec + 0x103c, ram.r32(rec + 0x103c) + ram.r32(CK.sinceCheckpoint));
-      for (let i = 0; i < 0x400; i++) {
-        const f = rec + 0x3c + 4 * i;
-        ram.w32(f, ram.r32(f) | (~ram.r32(rec + CK.size + 0x3c + 4 * i) & ram.r32(G.entityFlags + 4 * i)));
+      ram.w32(rec + CK.since, ram.r32(rec + CK.since) + ram.r32(CK.sinceCheckpoint));
+      for (let i = 0; i < CK.flagCount; i++) {
+        const f = rec + CK.flags + 4 * i;
+        ram.w32(f, ram.r32(f) | (~ram.r32(rec + CK.size + CK.flags + 4 * i) & ram.r32(G.entityFlags + 4 * i)));
       }
     } else {
-      ram.w32(rec + 0x103c, ram.r32(CK.sinceCheckpoint));
-      for (let i = 0; i < 0x400; i++) ram.w32(rec + 0x3c + 4 * i, ram.r32(G.entityFlags + 4 * i));
+      ram.w32(rec + CK.since, ram.r32(CK.sinceCheckpoint));
+      ram.w32(rec + CK.kept, ram.r32(CK.keptGlobal));
+      for (let i = 0; i < CK.flagCount; i++) ram.w32(rec + CK.flags + 4 * i, ram.r32(G.entityFlags + 4 * i));
     }
   }
 
@@ -3013,16 +3023,15 @@ export class GoolRuntime {
       ram.w32(CK.checkpointNumber, 0);
     } else {
       const [word, shift] = this.deathCount(ram.r32(rec + 0x30), n);
-      if (((ram.r32(word) >>> shift) & 0xf) < 0xf) ram.w32(word, ram.r32(word) + (1 << shift));
+      if (((ram.r32(word) >>> shift) & 0xf) < 0xf && ram.r32(CK.noDeath) === 0) ram.w32(word, ram.r32(word) + (1 << shift));
       ram.w32(CK.checkpointDeaths, ((ram.r32(word) >>> shift) & 0xf) << 8);
       ram.w32(CK.checkpointNumber, n);
     }
-    ram.w32(0x8006cc60 | 0, 0);
     this.broadcast(0, 0x1300, 0, 0, 0);
     const zone = ram.r32(G.currentZone);
     if (zone) {
       this.checkpointCamera?.killQueued();
-      ram.w32(0x800608d0 | 0, -1);
+      ram.w32(0x80065d60 | 0, -1);
       const h = ram.r32(zone + 0x10);
       for (let i = 0; i < ram.r32(h + 0x190); i++) {
         if (!this.resident(h + 0x194 + 4 * i, false)) continue;
@@ -3031,13 +3040,13 @@ export class GoolRuntime {
       this.drawn = []; // FUN_800163B4: the frame's object draw queue
     }
     ram.w32(G.currentZone, 0);
-    for (let i = 0; i < 0x400; i++) ram.w32(G.entityFlags + 4 * i, ram.r32(rec + 0x3c + 4 * i));
+    for (let i = 0; i < CK.flagCount; i++) ram.w32(G.entityFlags + 4 * i, ram.r32(rec + CK.flags + 4 * i));
     const override = ram.r32(CK.override);
     if (!bonus && override > 0) {
       const f = G.entityFlags + 4 * (override >> 8);
       ram.w32(f, (ram.r32(f) & ~2) | 8);
     }
-    for (let i = 0; i < 0x400; i++) ram.w32(G.entityFlags + 4 * i, ram.r32(G.entityFlags + 4 * i) & ~1);
+    for (let i = 0; i < CK.flagCount; i++) ram.w32(G.entityFlags + 4 * i, ram.r32(G.entityFlags + 4 * i) & ~1);
     this.markLevel(ram.r32(ram.r32(G.levelHeader) + 8));
     const zoneEid = ram.r32(rec + 0x24);
     if (this.checkpointCamera) this.checkpointCamera.place(zoneEid, ram.r32(rec + 0x28), ram.r32(rec + 0x2c), bonus ? 0x1a : 0x1b);
@@ -3056,15 +3065,18 @@ export class GoolRuntime {
       }
     }
     ram.w32(G.gameTimer, 0);
-    ram.w32(0x8006cb78 | 0, 0);
-    ram.w32(0x8005f3b4 | 0, 0);
+    ram.w32(0x80068f00 | 0, 0);
+    ram.w32(0x80060ab4 | 0, 0);
     ram.w32(G.updateMaskNext, PLAY_MASK);
-    if (!bonus) {
+    if (bonus) {
+      if (ram.r32(CK.restores) === 0) ram.w32(CK.restores, 0x100);
+    } else {
       ram.w32(CK.restores, ram.r32(CK.restores) + 0x100);
       ram.w32(CK.restoresHere, ram.r32(rec + 0x34) === 0 ? ram.r32(CK.restoresHere) + 0x100 : 0);
     }
     this.attemptReset(false);
-    ram.w32(CK.sinceCheckpoint, ram.r32(rec + 0x103c));
+    ram.w32(CK.sinceCheckpoint, ram.r32(rec + CK.since));
+    ram.w32(CK.keptGlobal, ram.r32(rec + CK.kept));
   }
 
   /**
@@ -3075,7 +3087,7 @@ export class GoolRuntime {
   enterZone(zone: number): void {
     const { ram } = this;
     ram.w32(G.currentZone, zone);
-    if (zone) ram.w32(0x8006cbe8 | 0, ram.r32(ram.r32(zone + 0x10) + 0x29c));
+    if (zone) ram.w32(0x80068f70 | 0, ram.r32(ram.r32(zone + 0x10) + 0x2dc));
   }
 
   /** The zones made active (+0x27C & 1), in that order. */
@@ -3094,7 +3106,7 @@ export class GoolRuntime {
     const { ram } = this;
     const from = ram.r32(G.currentZone);
     if (!from || !to || from === to) return;
-    ram.w32(0x800608d0 | 0, to);
+    ram.w32(0x80065d60 | 0, to);
     const near = new Set(this.neighbours(to));
     for (const z of [...this.activeZones]) if (!near.has(z)) this.deactivateZone(z);
   }
@@ -3104,7 +3116,7 @@ export class GoolRuntime {
     const { ram } = this;
     if (!zone) return;
     for (const z of this.neighbours(zone)) {
-      const at = ram.r32(z + 0x10) + 0x27c;
+      const at = ram.r32(z + 0x10) + 0x2bc;
       if (ram.r32(at) & 1) continue;
       ram.w32(BOX.lastObject, 0);
       ram.w32(BOX.lastEntity, 0);
@@ -3130,12 +3142,12 @@ export class GoolRuntime {
    */
   private deactivateZone(z: number): void {
     const { ram } = this;
-    const at = ram.r32(z + 0x10) + 0x27c;
+    const at = ram.r32(z + 0x10) + 0x2bc;
     if (!(ram.r32(at) & 1)) return;
     this.activeZones.delete(z);
     this.killLoose(z);
     const player = ram.r32(G.player);
-    if (player && ram.r32(player + 0x18) === z) ram.w32(player + 0x18, ram.r32(0x800608d0 | 0));
+    if (player && ram.r32(player + 0x18) === z) ram.w32(player + 0x18, ram.r32(0x80065d60 | 0));
     ram.w32(at, ram.r32(at) & ~3);
   }
 
@@ -3187,7 +3199,7 @@ export class GoolRuntime {
         break;
       }
       case 3: break; // FUN_800324A0 is empty in this build
-      case 4: ram.w32(ram.r32(p) + 0x18, ram.r32(0x800608d0 | 0)); break; // the object's zone <- 800608D0
+      case 4: ram.w32(ram.r32(p) + 0x18, ram.r32(0x80065d60 | 0)); break; // the object's zone <- 800608D0
       case 5: ram.w16(SND.masterStep, -0x2aa); break; // FUN_80033DD0: the master volume fades out
       case 6: this.sound.musicVariant(ram.r32(p)); break; // FUN_80033DE0: Aku Aku's tune on or off
       case 7: {
@@ -3213,11 +3225,11 @@ export class GoolRuntime {
         // the analog stick: with a pad that answers (80069920 = 0), its type; for the analog types 0x53 / 0x73 the
         // left stick (80069926 / 80069927) into p[0] / p[1]
         let type = 0;
-        if (ram.u8at(0x80069920 | 0) === 0) {
-          type = ram.u8at(0x80069921 | 0);
+        if (ram.u8at(0x80065bcc | 0) === 0) {
+          type = ram.u8at(0x80065bcd | 0);
           if ((type === 0x53 || type === 0x73) && p) {
-            ram.w32(p, ram.u8at(0x80069926 | 0));
-            ram.w32(p + 4, ram.u8at(0x80069927 | 0));
+            ram.w32(p, ram.u8at(0x80065bd2 | 0));
+            ram.w32(p + 4, ram.u8at(0x80065bd3 | 0));
           }
         }
         this.pushC(obj, type);

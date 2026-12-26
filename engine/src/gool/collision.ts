@@ -12,15 +12,15 @@ import { holdInChannel } from "./channel.ts";
 import { boxesOverlap, sliceBox } from "./solids.ts";
 
 const NONE = -999999999; // the game's "nothing found" (0xC4653601)
-const CTX = 0x80067fe4 | 0; // the collision context (only +0x1040, the solid floor, is read outside this file)
+const CTX = 0x80067e40 | 0; // the collision context (only +0x1040, the solid floor, is read outside this file)
 const C = {
-  stepHeight: 0x8005f204 | 0,
-  stuck: 0x8005f2d0 | 0, // a move that got nowhere last time, kept at 8005F4A0..A8
-  stuckMove: 0x8005f4a0 | 0,
-  pathFlags: 0x80062ad8 | 0, // the camera settings item's property 0x185 (world_render_mode_from_zone? 80020A24)
-  waterLevel: 0x8006cd48 | 0,
-  discTable: 0x8005bc18 | 0, // 32 rows: the object's footprint stamped into the wall map (copied by 8002CAB8)
-  searchTable: 0x8005b520 | 0, // 152 (a, b) pairs: the order free cells are looked for
+  stepHeight: 0x800609c0 | 0,
+  stuck: 0x80060ac8 | 0, // a move that got nowhere last time, kept at 8005F4A0..A8
+  stuckMove: 0x8006c2c8 | 0,
+  pathFlags: 0x80067a28 | 0, // the camera settings item's property 0x185 (world_render_mode_from_zone? 80020A24)
+  waterLevel: 0x800690d0 | 0,
+  discTable: 0x8005c884 | 0, // 32 rows: the object's footprint stamped into the wall map (copied by 8002CAB8)
+  searchTable: 0x8005c074 | 0, // 152 (a, b) pairs: the order free cells are looked for
 };
 const CELL = 0x800; // wall map cells: 32 x 32 around the object
 const FEET = 0x3200; // ground and solid cells are walls from this far above the feet
@@ -100,17 +100,17 @@ export class WorldCollision {
   }
   /** FUN_80027DEC(g_currentZone, p): the current zone's neighbour holding p (last first), else 0. */
   zoneAt(p: number[]): number {
-    const zone = this.rt.ram.r32(0x800608cc | 0);
+    const zone = this.rt.ram.r32(0x80065d5c | 0);
     if (!zone) return 0;
     const n = this.neighbours(zone);
     for (let i = n.length - 1; i >= 0; i--) if (this.inZone(n[i], p)) return n[i];
     return 0;
   }
   private zoneFlags(zone: number): number {
-    return zone ? this.rt.ram.r32(this.header(zone) + 0x29c) : 0;
+    return zone ? this.rt.ram.r32(this.header(zone) + 0x2dc) : 0;
   }
   private currentZoneFlags(): number {
-    return this.zoneFlags(this.rt.ram.r32(0x800608cc | 0));
+    return this.zoneFlags(this.rt.ram.r32(0x80065d5c | 0));
   }
 
   // ---- the object ----
@@ -137,7 +137,7 @@ export class WorldCollision {
     this.leaves = [];
     this.entries = 0;
     this.cached = true;
-    const zone = ram.r32(0x800608cc | 0);
+    const zone = ram.r32(0x80065d5c | 0);
     if (!zone) return;
     for (const z of this.neighbours(zone)) {
       const b = this.zoneBox(z);
@@ -328,7 +328,7 @@ export class WorldCollision {
       ram.w32(obj + 0x88, 0);
     }
     ram.w32(obj + 0xa8, ram.r32(obj + 0xa8) | status);
-    ram.w32(obj + 0x110, ram.r32(0x8006cb64 | 0));
+    ram.w32(obj + 0x110, ram.r32(0x80068eec | 0));
     return highest;
   }
 
@@ -878,7 +878,7 @@ export class WorldCollision {
   /** The probe in the first collision neighbour of the current zone holding p, again until it finds a leaf or no zone. */
   private probeZones(p: number[], mode: number): number {
     const ram = this.rt.ram;
-    const h = this.header(ram.r32(0x800608cc | 0));
+    const h = this.header(ram.r32(0x80065d5c | 0));
     for (;;) {
       let found = false, v = 0;
       for (let i = 0; i < ram.r32(h + 0x190); i++) {
@@ -935,7 +935,7 @@ export class WorldCollision {
   /** FUN_800289C4: the object's light (+0x22) from a light code 0x30-0x3F (FUN_80028968, bytes at 8005BBA8), or 0. */
   private setLight(obj: number, code: number, ease: boolean): void {
     const ram = this.rt.ram;
-    const v = (code - 0x30) >>> 0 < 0x10 ? 0x1000 - ram.u8at((0x8005bb78 | 0) + code) * 0x14 : 0;
+    const v = (code - 0x30) >>> 0 < 0x10 ? 0x1000 - ram.u8at((0x8005c7e4 | 0) + code) * 0x14 : 0;
     ram.w16(obj + 0x22, ease ? WorldCollision.approach(ram.s16(obj + 0x22), v, 0x100) : v);
   }
 
@@ -980,9 +980,9 @@ export class WorldCollision {
     }
     const parent = ram.r32(obj + 0x44);
     let value: number;
-    if (!found) value = ram.r32(0x8005bb68 | 0);
+    if (!found) value = ram.r32(0x8005c7d4 | 0);
     else if (onObject) value = ram.r32(found + 0x118);
-    else value = ram.r32((0x8005bb68 | 0) + ((found & 0x3c00) >> 10) * 4);
+    else value = ram.r32((0x8005c7d4 | 0) + ((found & 0x3c00) >> 10) * 4);
     if (ram.r32(parent + 0xac) & 0x4000000) ram.w32(parent + 0x118, (ram.r32(parent + 0x100) & 0x10 ? 0 : 0x18) + value);
     return found;
   }
@@ -1132,7 +1132,7 @@ export class WorldCollision {
     const bottom = this.zoneBox(zone)[1] - ram.r32(ram.r32(obj + 8) + 0x34);
     if (cand[1] >= bottom) return;
     if (this.zoneFlags(zone) & 2 && ram.r32(obj + 0x108) !== 2) {
-      const level = ram.r32(ram.r32(0x8006759c | 0) + 8);
+      const level = ram.r32(ram.r32(0x80061044 | 0) + 8);
       let event = 0x900, arg = 0x6400;
       if ((level === 0x19 || level === 0x20 || level === 0x21) && !(this.currentZoneFlags() & 0x800)) {
         event = 0x2100;
@@ -1148,7 +1148,7 @@ export class WorldCollision {
     ram.w32(obj + 0x114, ram.r32(obj + 0x88));
     ram.w32(obj + 0x88, 0);
     ram.w32(obj + 0xa8, ram.r32(obj + 0xa8) | 1);
-    ram.w32(obj + 0x110, ram.r32(0x8006cb64 | 0));
+    ram.w32(obj + 0x110, ram.r32(0x80068eec | 0));
   }
 
   // ---- a sub-step (8002C0F0) and the move (80029D0C, 80029884) ----
@@ -1175,7 +1175,7 @@ export class WorldCollision {
     const rt = this.rt;
     const ram = rt.ram;
     ram.w32(ram.r32(obj + 8) + 0x48, 0);
-    const level = ram.r32(ram.r32(0x8006759c | 0) + 8);
+    const level = ram.r32(ram.r32(0x80061044 | 0) + 8);
     const tallSteps = level === 0x17 || level === 0x1d || level === 0x22 || level === 0x25;
     this.stepHeight = tallSteps && ram.r32(obj + 0x100) & 0x20000000 ? 0x27ac4 : 0xf424;
     ram.w32(C.stepHeight, this.stepHeight);

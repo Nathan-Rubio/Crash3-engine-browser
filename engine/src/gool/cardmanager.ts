@@ -12,23 +12,24 @@
 // 0x2A4 bytes {+0 8, +4 1 while empty, +0xC name ("EMPTY"), +0x20 99, +0x2C 5, +0x58 / +0x5C 0xFF, +0x60 the 0x200
 // bytes of progress at 80069718}, slot 0's +0x24 the checksum and +0x260 a random key when the file is written.
 
+import { crash2 } from "../addr.ts";
 import type { Ram } from "../ram.ts";
 import type { Nsf } from "../nsf.ts";
 import { CARD_ERROR, CARD_IOE, CARD_NEWCARD, CARD_NONE, CARD_TIMEOUT, type CardPort, shiftJis, titleText } from "../memcard.ts";
 
-const MGR = 0x8005f264 | 0; // DAT_8005F264: the struct, 0 outside the warp room
-const KEPT_NEW_CARD = 0x8005f268 | 0; // the new-card flag kept from one warp room visit to the next
-const SEED = 0x8005f224 | 0; // rand's seed (gp + 168)
-const LAST_FLAGS = 0x8005f26c | 0, LAST_STATE = 0x8005f270 | 0;
-const SAVE_NUMBER = 0x8005f31c | 0, CREATED = 0x8005f314 | 0, WRITING = 0x8005f318 | 0;
-const G23 = 0x8006cbcc | 0; // the name in use (8005C500)
-const G59 = 0x8006cc5c | 0; // the flags, as the scripts see them
-const G61 = 0x8006cc64 | 0; // the slot count
-const G80 = 0x8006ccb0 | 0; // the text record whose strings 0-3 are the game slots' names
-const G81 = 0x8006ccb4 | 0; // the sprite record whose frames 0 and 1 are the save's icon
-const G94 = 0x8006cce8 | 0; // the game slots (struct + 0x6F4)
-const NAME = 0x8005c500 | 0;
-const PROGRESS = 0x80069718 | 0;
+const MGR = crash2(0x8005f264); // DAT_8005F264: the struct, 0 outside the warp room
+const KEPT_NEW_CARD = crash2(0x8005f268); // the new-card flag kept from one warp room visit to the next
+const SEED = 0x800609d8 | 0; // rand's seed (gp + 168)
+const LAST_FLAGS = crash2(0x8005f26c), LAST_STATE = crash2(0x8005f270);
+const SAVE_NUMBER = crash2(0x8005f31c), CREATED = crash2(0x8005f314), WRITING = crash2(0x8005f318);
+const G23 = 0x80068f54 | 0; // the name in use (8005C500)
+const G59 = 0x80068fe4 | 0; // the flags, as the scripts see them
+const G61 = 0x80068fec | 0; // the slot count
+const G80 = 0x80069038 | 0; // the text record whose strings 0-3 are the game slots' names
+const G81 = 0x8006903c | 0; // the sprite record whose frames 0 and 1 are the save's icon
+const G94 = 0x80069070 | 0; // the game slots (struct + 0x6F4)
+const NAME = 0x8005c014 | 0;
+const PROGRESS = 0x8006c2d8 | 0;
 const SIZE = 0x11f4;
 const STATE = 0, FLAGS = 4, SLOTS = 8, TARGET = 0xc, LIMIT = 0x10, TRIES = 0x14, PROBE = 0x18, DIR_RETRIES = 0x1c;
 const DIR_SIZE = 0x20, NEXT_FILE = 0x24, SLOT = 0x28, SLOT_SIZE = 0x4c, DIR = 0x49c, DIRENTRY = 0x28;

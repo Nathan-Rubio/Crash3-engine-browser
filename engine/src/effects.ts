@@ -31,12 +31,12 @@ const s16 = (v: number) => (v << 16) >> 16;
 
 /** The effects' part of FUN_80020A24: 80062A6C-80062AA0. `flags` is 80062AD8. */
 export function stepEffects(ram: Ram, flags: number, set: EffectSettings, paused: boolean, updateMask: number): void {
-  if (!(flags & 0x400000)) ram.w32(0x80062aa0 | 0, 0);
+  if (!(flags & 0x400000)) ram.w32(0x80067748 | 0, 0);
   else if (set.dots) {
-    [0x80062aa0, 0x80062a94, 0x80062a9c, 0x80062a98].forEach((at, i) => ram.w32(at | 0, set.dots![i] | 0));
+    [0x80067748, 0x8006773c, 0x80067744, 0x80067740].forEach((at, i) => ram.w32(at | 0, set.dots![i] | 0));
   }
   if (!(flags & 0x10)) {
-    ram.w32(0x80062a90 | 0, 0);
+    ram.w32(0x80067738 | 0, 0);
     return;
   }
   const p = set.streaks;
@@ -44,20 +44,20 @@ export function stepEffects(ram: Ram, flags: number, set: EffectSettings, paused
     // g_updateMask 0x10000000: the scripts give the step and the count (g[85]-g[88], 8006CCC4-8006CCD0)
     const own = (updateMask & 0x10000000) !== 0;
     if (!paused) {
-      const now = ram.r32(0x80062a74 | 0), z = ram.r32(0x80062a78 | 0) | 0;
-      ram.w32(0x80062a6c | 0, now);
-      ram.w32(0x80062a70 | 0, z);
-      const step = own ? [0, 1, 2].map((i) => ram.r32((0x8006ccc4 + 4 * i) | 0) | 0) : p;
-      ram.w32(0x80062a74 | 0, (((now >> 16) - step[1]) << 16) | ((s16(now) - step[0]) & 0xffff));
-      ram.w32(0x80062a78 | 0, (z - step[2]) | 0);
+      const now = ram.r32(0x8006771c | 0), z = ram.r32(0x80067720 | 0) | 0;
+      ram.w32(0x80067714 | 0, now);
+      ram.w32(0x80067718 | 0, z);
+      const step = own ? [0, 1, 2].map((i) => ram.r32((0x8006904c + 4 * i) | 0) | 0) : p;
+      ram.w32(0x8006771c | 0, (((now >> 16) - step[1]) << 16) | ((s16(now) - step[0]) & 0xffff));
+      ram.w32(0x80067720 | 0, (z - step[2]) | 0);
     }
-    if (!own) ram.w32(0x8006ccd0 | 0, p[3] | 0);
-    ram.w32(0x80062a88 | 0, p[4] | 0);
-    ram.w32(0x80062a8c | 0, p[5] | 0);
-    ram.w32(0x80062a90 | 0, ram.r32(0x8006ccd0 | 0));
+    if (!own) ram.w32(0x80069058 | 0, p[3] | 0);
+    ram.w32(0x80067730 | 0, p[4] | 0);
+    ram.w32(0x80067734 | 0, p[5] | 0);
+    ram.w32(0x80067738 | 0, ram.r32(0x80069058 | 0));
   }
   const c = set.colors;
-  if (c) [0x80062a7c, 0x80062a80, 0x80062a84].forEach((at, i) => ram.w32(at | 0, c[i] | 0));
+  if (c) [0x80067724, 0x80067728, 0x8006772c].forEach((at, i) => ram.w32(at | 0, c[i] | 0));
 }
 
 /** The random numbers of both routines (80045060): eight new bits a time, in the top byte. */
@@ -94,28 +94,28 @@ function project(m: number[][], v: number[], h: number): [number, number] | null
 export function particleFields(ram: Ram, trig: Trig12, updateMask: number): ParticleField[] {
   const out: ParticleField[] = [];
   if (!(updateMask & 0x20000001)) return out;
-  const flags = ram.r32(0x80062ad8 | 0);
-  const streaks = flags & 0x10 ? ram.r32(0x80062a90 | 0) | 0 : 0;
-  const dots = flags & 0x400000 ? ram.r32(0x80062aa0 | 0) | 0 : 0;
+  const flags = ram.r32(0x80067a28 | 0);
+  const streaks = flags & 0x10 ? ram.r32(0x80067738 | 0) | 0 : 0;
+  const dots = flags & 0x400000 ? ram.r32(0x80067748 | 0) | 0 : 0;
   if (!streaks && !dots) return out;
-  const h = ram.r32(0x80060884 | 0) & 0xffff;
+  const h = ram.r32(0x80065d54 | 0) & 0xffff;
   let m: number[][];
   if (updateMask & 1) m = cameraMatrix(ram, trig);
   else {
-    const pitch = ram.r32(0x80060800 | 0), roll = ram.r32(0x80060808 | 0);
+    const pitch = ram.r32(0x80065cfc | 0), roll = ram.r32(0x80065d04 | 0);
     const [sr, cr, sp, cp] = [trig.sin(-roll), trig.cos(-roll), trig.sin(-pitch), trig.cos(-pitch)].map(s16);
     m = gteMulMatrix([[cr, s16(-sr), 0], [sr, cr, 0], [0, 0, 0x1000]], [[0x1000, 0, 0], [0, cp, s16(-sp)], [0, sp, cp]]);
   }
 
   if (streaks) {
     const MASK = ~0x10000; // bit 16 cleared, so x's borrow does not reach y
-    const cam = [0, 1, 2].map((a) => ram.r32((0x800607f4 + 4 * a) | 0) >> 8);
+    const cam = [0, 1, 2].map((a) => ram.r32((0x80065cf0 + 4 * a) | 0) >> 8);
     const at = ((cam[1] << 16) | (cam[0] & 0xffff)) & MASK;
-    const was = ((ram.r32(0x80062a6c | 0) & MASK) - at) & MASK, wasZ = (ram.r32(0x80062a70 | 0) - cam[2]) | 0;
-    const now = ((ram.r32(0x80062a74 | 0) & MASK) - at) & MASK, nowZ = (ram.r32(0x80062a78 | 0) - cam[2]) | 0;
+    const was = ((ram.r32(0x80067714 | 0) & MASK) - at) & MASK, wasZ = (ram.r32(0x80067718 | 0) - cam[2]) | 0;
+    const now = ((ram.r32(0x8006771c | 0) & MASK) - at) & MASK, nowZ = (ram.r32(0x80067720 | 0) - cam[2]) | 0;
     const moved = (was - now) | 0, movedZ = (wasZ - nowZ) | 0;
-    const middle = ((((ram.r32(0x80062a88 | 0) + 2048) | 0) << 16) | 0x1000) | 0;
-    const colors = [ram.r32(0x80062a7c | 0) & 0xffffff, ram.r32(0x80062a80 | 0) & 0xffffff];
+    const middle = ((((ram.r32(0x80067730 | 0) + 2048) | 0) << 16) | 0x1000) | 0;
+    const colors = [ram.r32(0x80067724 | 0) & 0xffffff, ram.r32(0x80067728 | 0) & 0xffffff];
     const next = randomBytes();
     const lines: number[] = [];
     for (let i = 0; i <= streaks; i++) {
@@ -132,11 +132,11 @@ export function particleFields(ram: Ram, trig: Trig12, updateMask: number): Part
       if ((p[1] < 0 && q[1] < 0) || (p[1] > 216 && q[1] > 216) || (p[0] < 0 && q[0] < 0) || (p[0] > 511 && q[0] > 511)) continue;
       lines.push(p[0], p[1], colors[0], q[0], q[1], colors[1]);
     }
-    out.push({ lines: Int32Array.from(lines), slot: ram.r32(0x80062a8c | 0) | 0, blend: (ram.r32(0x80062a84 | 0) >> 5) & 3 });
+    out.push({ lines: Int32Array.from(lines), slot: ram.r32(0x80067734 | 0) | 0, blend: (ram.r32(0x8006772c | 0) >> 5) & 3 });
   }
 
   if (dots) {
-    const offset = ram.r32(0x80062a94 | 0) | 0, shift = ram.r32(0x80062a98 | 0) & 31;
+    const offset = ram.r32(0x8006773c | 0) | 0, shift = ram.r32(0x80067740 | 0) & 31;
     const next = randomBytes();
     const lines: number[] = [];
     for (let i = 0; i <= dots; i++) {
@@ -151,7 +151,7 @@ export function particleFields(ram: Ram, trig: Trig12, updateMask: number): Part
       const c = grey * 0x10101;
       lines.push(p[0], p[1], c, p[0], p[1], c);
     }
-    out.push({ lines: Int32Array.from(lines), slot: ram.r32(0x80062a9c | 0) | 0, blend: null });
+    out.push({ lines: Int32Array.from(lines), slot: ram.r32(0x80067744 | 0) | 0, blend: null });
   }
   return out;
 }

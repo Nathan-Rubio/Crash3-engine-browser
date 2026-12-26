@@ -2,6 +2,7 @@
 // default draw kinds must be 8 and 12 exactly where FUN_80020A24 sets them, with property 0x1DE's values. Then the
 // objects drawn at the start of the level that opens in such a zone.
 //   node test/fade.ts <extracted folder>
+import { crash2 } from "../src/addr.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { loadNsf } from "../src/nsf.ts";
 import { levelId } from "../src/nsd.ts";
@@ -21,7 +22,7 @@ const fail = (s: string) => {
   console.log(`  PROBLEM ${s}`);
 };
 
-const KIND_MODEL = 0x80062ae4 | 0, KIND_SPRITE = 0x80062ae0 | 0;
+const KIND_MODEL = 0x80067a34 | 0, KIND_SPRITE = 0x80067a30 | 0;
 for (const f of files.filter((x) => /\.NSF$/i.test(x)).sort()) {
   const level = f.slice(-6, -4);
   const nsf = loadNsf(new Uint8Array(readFileSync(`${dir}/${f}`)));
@@ -37,7 +38,7 @@ for (const f of files.filter((x) => /\.NSF$/i.test(x)).sort()) {
       const fades = (flags & 0x20) !== 0 || ((flags & 0x200000) !== 0 && !g149);
       if (set.get(KIND_MODEL) !== (fades ? 8 : 3) || set.get(KIND_SPRITE) !== (fades ? 12 : 4)) fail(`${level}: kinds under flags ${flags.toString(16)}`);
       if (!fades) continue;
-      if (set.get(0x80062ab8 | 0) !== cue[1] || set.get(0x80062abc | 0) !== cue[2]) fail(`${level}: shift and start`);
+      if (set.get(crash2(0x80062ab8)) !== cue[1] || set.get(crash2(0x80062abc)) !== cue[2]) fail(`${level}: shift and start`);
       if (!g149) seen.set(`from ${cue[2]}, shift ${cue[1]}`, (seen.get(`from ${cue[2]}, shift ${cue[1]}`) ?? 0) + 1);
     }
   }
@@ -56,8 +57,8 @@ for (const f of files.filter((x) => /\.NSF$/i.test(x)).sort()) {
     if (!faded.length) fail("no object fades");
     for (const { fade } of faded) if (fade!.start !== 8000 || fade!.shift !== 1 || fade!.color?.some((c) => c)) fail(`16: ${JSON.stringify(fade)}`);
     const ram: Ram = player.runtime.ram;
-    if (depthFade(ram, 0x80044410) || depthFade(ram, 0x800444bc)) fail("draw kinds 3 and 4 fade");
-    if (depthFade(ram, 0x800447dc)?.color !== null) fail("kind 15 does not keep the object's own colour");
+    if (depthFade(ram, 0x8003d054) || depthFade(ram, 0x8003d078)) fail("draw kinds 3 and 4 fade");
+    if (depthFade(ram, 0x8003ec34)?.color !== null) fail("kind 15 does not keep the object's own colour");
   }
 }
 console.log(problems ? `${problems} problems` : "no problems");

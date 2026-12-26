@@ -8,7 +8,7 @@ export const IN_WATER = 0x800000;
 /** The render mode an object is drawn in (8001AF88-8001B074): emitter kinds 4 and 5 always in mode 1. */
 export function renderMode(ram: Ram, obj: number): number {
   const kind = ram.u8at(obj + 0x122);
-  return kind === 4 || kind === 5 ? 1 : ram.u8at(obj + 0x121) || ram.r32(0x80062acc | 0);
+  return kind === 4 || kind === 5 ? 1 : ram.u8at(obj + 0x121) || ram.r32(0x80067a1c | 0);
 }
 
 /**
@@ -19,7 +19,7 @@ export function renderMode(ram: Ram, obj: number): number {
 export function waterLevel(ram: Ram, obj: number): [number, number] | null {
   const data = ram.r32(obj + 8);
   const own = ram.r32(obj + 0xac) < 0;
-  const height = own ? ram.r32(obj + 0x9c) << 4 : ram.r32(0x80062a3c | 0) | 0;
+  const height = own ? ram.r32(obj + 0x9c) << 4 : ram.r32(0x800676e4 | 0) | 0;
   const below = (height - (ram.r32(obj + 0x64) << 4)) | 0;
   if (ram.r32(obj + 0x6c)) {
     const level = below >> 12;

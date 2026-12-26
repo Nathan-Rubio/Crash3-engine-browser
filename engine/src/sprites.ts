@@ -107,8 +107,8 @@ function textureAt(ram: Ram, at: number): number[] {
  * 12, which also fades it to black by depth: depthFade). The others turn it with the camera's matrix times the
  * object's, as a model.
  */
-const SCREEN_SETUPS = new Set([0x80044558, 0x800446f0]);
-const FACING_SETUPS = new Set([0x800443ec, 0x800444bc, 0x80044594, 0x800444e0]);
+const SCREEN_SETUPS = new Set([0x8003e67c, 0x8003d3ac]);
+const FACING_SETUPS = new Set([0x8003d030, 0x8003d078, 0x8003d0c0, 0x8003ebe0]);
 
 /**
  * The flat draws of a sprite, multi-sprite or text object (animation kinds 2, 5, 4), or none. `count` notes what is
@@ -124,15 +124,15 @@ export function flatDraws(ram: Ram, obj: number, count: (what: string) => void):
   if (kind === 4) return textDraws(ram, obj, rec, frame, shift, count);
   if (kind !== 2 && kind !== 5) return [];
   const drawKind = ram.u8at(obj + 0x120);
-  let setup = ram.r32((0x8005b690 + 4 * drawKind) | 0) >>> 0;
-  if (!setup) setup = ram.r32((0x8005b690 + 4 * ram.r32(0x80062ae0 | 0)) | 0) >>> 0;
+  let setup = ram.r32((0x8005c1f0 + 4 * drawKind) | 0) >>> 0;
+  if (!setup) setup = ram.r32((0x8005c1f0 + 4 * ram.r32(0x80067a30 | 0)) | 0) >>> 0;
   const quads: FlatQuad[] = [];
   if (kind === 2) {
     // the render mode picks the draw: obj+0x121, else 3 for draw kinds 6 / 13, else 80062ADC; mode 3 is the sprite
-    // draw 80044830 (table 8005B708)
+    // draw 80044830 (table 8005B708); in Crash 3 mode 4, 8003D524 (table 8005C270)
     let mode = ram.u8at(obj + 0x121);
-    if (!mode) mode = drawKind === 6 || drawKind === 13 ? 3 : ram.r32(0x80062adc | 0);
-    if ((ram.r32((0x8005b708 + 4 * mode) | 0) >>> 0) !== 0x80044830) {
+    if (!mode) mode = drawKind === 6 || drawKind === 13 ? 4 : ram.r32(0x80067a2c | 0);
+    if ((ram.r32((0x8005c270 + 4 * mode) | 0) >>> 0) !== 0x8003d524) {
       count(`sprite: render mode ${mode}`);
       return [];
     }
@@ -381,7 +381,7 @@ function textDraws(ram: Ram, obj: number, rec: number, frame: number, shift: num
   const screen = drawKind === 6 || drawKind === 7;
   const angle = [0, 1, 2].map((a) => ram.r32(obj + 0x6c + 4 * a));
   if (!screen) {
-    const cam = [0, 1, 2].map((a) => ram.r32((0x80060800 + 4 * a) | 0));
+    const cam = [0, 1, 2].map((a) => ram.r32((0x80065cfc + 4 * a) | 0));
     const hold = (v: number) => Math.max(-2000, Math.min(2000, -v));
     angle[0] += hold((cam[0] << 21) >> 21);
     angle[1] += hold((cam[1] << 21) >> 21);

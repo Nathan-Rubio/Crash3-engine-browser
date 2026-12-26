@@ -9,13 +9,14 @@
 // decode buffers. The game writes the pictures into VRAM: the engine has no VRAM, so a draw writes into the texture
 // page (TPAG) the sprite record names, at the frame's page-relative place, and the 3D view uploads the page again
 // (`takeChangedPages`); the full-screen picture goes into `vram`, a 1024 x 512 halfword copy of the parts written.
+import { crash2 } from "../addr.ts";
 import type { Ram } from "../ram.ts";
 import type { Nsf } from "../nsf.ts";
 
 // the pool (80069334..80069358)
-const COUNT = 0x80069334 | 0, SLOTS = 0x80069338 | 0, RAW = 0x8006933c | 0, FREE = 0x80069340 | 0,
-  NEXT = 0x80069344 | 0, BUF_A = 0x80069348 | 0, BUF_B = 0x8006934c | 0, WINDOW = 0x80069350 | 0,
-  WORK = 0x80069354 | 0, SCREEN = 0x80069358 | 0;
+const COUNT = crash2(0x80069334), SLOTS = crash2(0x80069338), RAW = crash2(0x8006933c), FREE = crash2(0x80069340),
+  NEXT = crash2(0x80069344), BUF_A = crash2(0x80069348), BUF_B = crash2(0x8006934c), WINDOW = crash2(0x80069350),
+  WORK = crash2(0x80069354), SCREEN = crash2(0x80069358);
 const RECORD = 0x54;
 // a stream record
 const S = {

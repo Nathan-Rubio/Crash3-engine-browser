@@ -78,7 +78,7 @@ for (const f of files) {
   if (!player.paused || !pauseObject) {
     // the level's own conditions (a fade, a demo, 8006CC98 = 0: the intro's cutscenes, and the warp room while its
     // memory card menu is open over Crash) refuse it
-    console.log(`${hex}: Start did not pause (g_player ${ram.r32(G.player) ? "set" : "0"}, fade ${ram.r32(0x8006cd18 | 0)}, 8006CC98 ${ram.r32(0x8006cc98 | 0)})`);
+    console.log(`${hex}: Start did not pause (g_player ${ram.r32(G.player) ? "set" : "0"}, fade ${ram.r32(0x800690a0 | 0)}, 8006CC98 ${ram.r32(0x80069020 | 0)})`);
     continue;
   }
   paused++;

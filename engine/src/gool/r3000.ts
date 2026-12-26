@@ -12,7 +12,7 @@ import type { Ram } from "../ram.ts";
 export const R = { zero: 0, at: 1, v0: 2, v1: 3, a0: 4, a1: 5, a2: 6, a3: 7, s0: 16, s1: 17, s2: 18, s3: 19, s4: 20, s5: 21, s6: 22, s7: 23, gp: 28, sp: 29, fp: 30, ra: 31 };
 
 /** Where the interpreter's handler 8003AAD4 waits for the block: any address that is not code works here. */
-export const RETURN_ADDRESS = 0x8003aadc | 0;
+export const RETURN_ADDRESS = 0x800398f0 | 0;
 const MAX_STEPS = 100000;
 
 export class NativeFault extends Error {}

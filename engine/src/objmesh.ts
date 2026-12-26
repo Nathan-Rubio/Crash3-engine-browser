@@ -10,6 +10,7 @@
 // Emitter kind 2 (8003FB84) is the plain one with every polygon additive (ADDITIVE_KIND).
 // Not ported yet: the bounding-box screen test (80041D14). Sprites and text (animation kinds 2, 4, 5) come from
 // sprites.ts as flat quads with their own texture records (`quads`).
+import { crash2 } from "./addr.ts";
 import { entryName, type Nsf } from "./nsf.ts";
 import type { Ram } from "./ram.ts";
 import { commandTexture, decodeModelFrame, modelHeader, type ModelTriangle } from "./objmodel.ts";
@@ -114,7 +115,7 @@ export interface ModelLight {
 
 /** 80043270: cos and sin of a 12-bit angle from the game's quarter sine table at 8005BCB0 (1025 halfwords). */
 export function cosSin(ram: Ram, angle: number): [number, number] {
-  const t = (k: number) => ram.s16((0x8005bcb0 + 2 * k) | 0);
+  const t = (k: number) => ram.s16((0x8005c91c + 2 * k) | 0);
   const i = angle & 0x3ff;
   const a = t(1024 - i), b = t(i);
   switch ((angle >> 10) & 3) {
@@ -149,8 +150,8 @@ function gteTimes(a: number[][], b: number[][]): number[][] {
  */
 function modelLight(ram: Ram, obj: number, kind: number): ModelLight | null {
   const draw = ram.u8at(obj + 0x120);
-  const fn = ram.r32((0x8005b690 + 4 * draw) | 0) >>> 0;
-  if (fn !== 0x800446f0 && fn !== 0x800445b8 && fn !== 0x800447dc) return null;
+  const fn = ram.r32((0x8005c1f0 + 4 * draw) | 0) >>> 0;
+  if (fn !== 0x8003d3ac && fn !== 0x8003ce70 && fn !== 0x8003ec34) return null;
   const w = (o: number) => ram.r32(obj + o) | 0;
   // kind 5: (x·m90 + y·m94 + z·m98, x·m9C + y·mA0 + z·mA4, x·m84 + y·m88 + z·m8C) >> 18, 32-bit products and sums
   const turn = (v: number[]) => {
@@ -161,7 +162,7 @@ function modelLight(ram: Ram, obj: number, kind: number): ModelLight | null {
   const light = turn([ram.s16(obj + 0x2e), ram.s16(obj + 0x30), ram.s16(obj + 0x32)]);
   let eye: number[];
   if (draw === 0x0a || draw === 0x0f) {
-    const d = [0, 1, 2].map((a) => ((ram.r32((0x800607f4 + 4 * a) | 0) - ram.r32(obj + 0x60 + 4 * a)) | 0) >> 8);
+    const d = [0, 1, 2].map((a) => ((ram.r32((0x80065cf0 + 4 * a) | 0) - ram.r32(obj + 0x60 + 4 * a)) | 0) >> 8);
     const sq = (Math.imul(d[0], d[0]) + Math.imul(d[1], d[1]) + Math.imul(d[2], d[2])) | 0;
     if (sq === 0) eye = [0, 0, 0];
     else {
@@ -186,7 +187,7 @@ function modelLight(ram: Ram, obj: number, kind: number): ModelLight | null {
     return [[4096, 0, 0], [0, c, -s], [0, s, c]];
   };
   let r: number[][];
-  if (fn === 0x800446f0) r = ry(-w(0x70));
+  if (fn === 0x8003d3ac) r = ry(-w(0x70));
   else {
     r = ry(-w(0x74));
     if (w(0x6c)) r = gteTimes(r, rx(-w(0x6c)));
@@ -253,12 +254,12 @@ export interface DepthFade {
  * colour's bits are 4 and up). Kinds 8 and 12 are the zone's defaults where its world fades by depth (FUN_80020A24).
  */
 export function depthFade(ram: Ram, setup: number, most = 4096): DepthFade | null {
-  if (setup !== 0x80044468 && setup !== 0x800444e0 && setup !== 0x800447dc) return null;
-  const word = ram.r32(0x80062ab8 | 0) >>> 0;
+  if (setup !== 0x8003cfa8 && setup !== 0x8003ebe0 && setup !== 0x8003ec34) return null;
+  const word = ram.r32(crash2(0x80062ab8)) >>> 0;
   return {
-    start: ram.r32(0x80062abc | 0) | 0,
+    start: ram.r32(crash2(0x80062abc)) | 0,
     shift: word & 31,
-    color: setup === 0x800447dc ? null : [(word >>> 20) & 0xff, (word >>> 12) & 0xff, (word >>> 4) & 0xff],
+    color: setup === 0x8003ec34 ? null : [(word >>> 20) & 0xff, (word >>> 12) & 0xff, (word >>> 4) & 0xff],
     most,
   };
 }
@@ -273,17 +274,17 @@ const SCREEN_KINDS = new Set([6, 11, 13, 14]);
  * the object's own amount, held to 4096, and to 3072 for g_player.
  */
 function darkAmount(ram: Ram, obj: number, own: number): number {
-  const rel = [0, 1, 2].map((a) => (ram.r32(obj + 0x60 + 4 * a) >> 8) - (ram.r32((0x800607f4 + 4 * a) | 0) >> 8));
+  const rel = [0, 1, 2].map((a) => (ram.r32(obj + 0x60 + 4 * a) >> 8) - (ram.r32((0x80065cf0 + 4 * a) | 0) >> 8));
   const packed = (rel[1] << 16) | (rel[0] & 0xffff);
   let light = 0;
-  for (const at of [0x80062a58, 0x80062a60]) {
+  for (const at of [0x80067700, 0x80067708]) {
     const d = (packed - ram.r32(at | 0)) | 0;
     const v = 8800 - Math.abs((rel[2] - ram.r32((at + 4) | 0)) | 0) - Math.abs(d >> 16) - 800 - Math.abs((d << 16) >> 16);
     light += Math.max(v, 0);
   }
   let a = Math.max(4096 - light, 0) + own;
   if (a > 4096) a = 4096;
-  if (obj === (ram.r32(0x8005f38c | 0) | 0) && a > 3072) a = 3072;
+  if (obj === (ram.r32(0x80060a90 | 0) | 0) && a > 3072) a = 3072;
   return a;
 }
 
@@ -337,9 +338,9 @@ export function objectDraws(ram: Ram, nsf: Nsf, drawn: number[], count: (what: s
     const mode = renderMode(ram, obj);
     if (mode === 10) flash = [0, 0, 0, darkAmount(ram, obj, amount) / 4096];
     // the transform: the object's draw kind's, or the zone's default for models (gool_object_transform 8001AB6C)
-    let setup = ram.r32((0x8005b690 + 4 * ram.u8at(obj + 0x120)) | 0) >>> 0;
-    if (!setup) setup = ram.r32((0x8005b690 + 4 * ram.r32(0x80062ae4 | 0)) | 0) >>> 0;
-    const fade = depthFade(ram, setup, mode === 10 && obj === (ram.r32(0x8005f38c | 0) | 0) ? 3072 : 4096);
+    let setup = ram.r32((0x8005c1f0 + 4 * ram.u8at(obj + 0x120)) | 0) >>> 0;
+    if (!setup) setup = ram.r32((0x8005c1f0 + 4 * ram.r32(0x80067a34 | 0)) | 0) >>> 0;
+    const fade = depthFade(ram, setup, mode === 10 && obj === (ram.r32(0x80060a90 | 0) | 0) ? 3072 : 4096);
     const light = kind === 4 || kind === 5 ? modelLight(ram, obj, kind) : null;
     // gool_object_render 8001B5A4-8001B6C4: mode 12's record[0x14] = (floor − y) · 32 / the model's scale y (TGEO
     // header +4, not the object's): for Crash the zone's ice height 8006CCE4 (zone flag 0x1000, not when the
@@ -348,15 +349,15 @@ export function objectDraws(ram: Ram, nsf: Nsf, drawn: number[], count: (what: s
     let mirror: number | null = null;
     let drawMode = mode;
     const offset = ram.r32(obj + 0x118) | 0;
-    let under = offset + (ram.r32(0x80062ad4 | 0) | 0);
+    let under = offset + (ram.r32(0x80067a24 | 0) | 0);
     if (mode === 12) {
       const scaleY = modelHeader(model.items[0]).scale[1];
       const y = ram.r32(obj + 0x64) | 0;
       let floor: number | null = ram.r32(obj + 0xfc) | 0;
-      if (obj === (ram.r32(0x8005f38c | 0) | 0)) { // g_player
-        const ice = ram.r32(0x8006cce4 | 0) | 0;
-        const zone = ram.r32(0x800608cc | 0);
-        const ok = (ram.r32(0x80062ad8 | 0) & 0x1000) !== 0 && !(ram.r32((ram.r32(zone + 0x10) + 0x29c) | 0) & 0x800);
+      if (obj === (ram.r32(0x80060a90 | 0) | 0)) { // g_player
+        const ice = ram.r32(0x8006906c | 0) | 0;
+        const zone = ram.r32(0x80065d5c | 0);
+        const ok = (ram.r32(0x80067a28 | 0) & 0x1000) !== 0 && !(ram.r32((ram.r32(zone + 0x10) + 0x2dc) | 0) & 0x800);
         floor = ok && ice - 0x3200 <= y && ice - 0x3200 <= (ram.r32(obj + 0x13c) | 0) ? ice : null;
       } else under = offset - 200;
       if (floor === null) drawMode = 1;
@@ -368,8 +369,8 @@ export function objectDraws(ram: Ram, nsf: Nsf, drawn: number[], count: (what: s
     let clip: [number, number] | null = null;
     if (mode === 19 || mode === 8) {
       const own = ram.r32(obj + 0xac) < 0;
-      const height = own ? ram.r32(obj + 0x9c) << 4 : ram.r32(0x80062a3c | 0) | 0;
-      const side = own ? ram.r32(obj + 0xa0) | 0 : ram.r32(0x80062a40 | 0) | 0;
+      const height = own ? ram.r32(obj + 0x9c) << 4 : ram.r32(0x800676e4 | 0) | 0;
+      const side = own ? ram.r32(obj + 0xa0) | 0 : ram.r32(0x800676e8 | 0) | 0;
       const scaleY = ram.r32(data + 0x18) | 0;
       if (scaleY) clip = [Math.trunc(((height - (ram.r32(obj + 0x64) << 4)) | 0) / scaleY), side];
     }
@@ -377,8 +378,8 @@ export function objectDraws(ram: Ram, nsf: Nsf, drawn: number[], count: (what: s
     let water: [number, number, number, number] | null = null;
     if (mode === 6) {
       const own = ram.r32(obj + 0xac) < 0;
-      const shift = (own ? ram.r32(obj + 0xa0) : ram.r32(0x80062a40 | 0)) & 31;
-      const mask = own ? ram.r32(obj + 0xa4) : ram.r32(0x80062a44 | 0);
+      const shift = (own ? ram.r32(obj + 0xa0) : ram.r32(0x800676e8 | 0)) & 31;
+      const mask = own ? ram.r32(obj + 0xa4) : ram.r32(0x800676ec | 0);
       const cut = waterLevel(ram, obj);
       if (cut) water = [cut[0], cut[1], shift, mask];
     }
@@ -398,7 +399,7 @@ export function objectDraws(ram: Ram, nsf: Nsf, drawn: number[], count: (what: s
       clip,
       water,
       screen,
-      order: zoned ? offset + (ram.r32(0x80062ad0 | 0) | 0) : offset,
+      order: zoned ? offset + (ram.r32(0x80067a20 | 0) | 0) : offset,
       under: zoned ? under : offset,
       light,
       mirror,

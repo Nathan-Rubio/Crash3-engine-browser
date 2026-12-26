@@ -31,12 +31,12 @@ for (const f of files.filter((x) => /\.NSF$/i.test(x)).sort()) {
     if (!cam.start(eid, p, 0)) continue;
     const flags = cam.renderSettings().flags;
     if (!(flags & 0x400010)) continue;
-    cam.position.forEach((v, a) => ram.w32((0x800607f4 + 4 * a) | 0, v));
-    cam.rotation.forEach((v, a) => ram.w32((0x80060800 + 4 * a) | 0, v));
-    ram.w32(0x80060884 | 0, cam.projection);
-    ram.w32(0x80062ad8 | 0, flags);
+    cam.position.forEach((v, a) => ram.w32((0x80065cf0 + 4 * a) | 0, v));
+    cam.rotation.forEach((v, a) => ram.w32((0x80065cfc + 4 * a) | 0, v));
+    ram.w32(0x80065d54 | 0, cam.projection);
+    ram.w32(0x80067a28 | 0, flags);
     for (let k = 0; k < 2; k++) stepEffects(ram, flags, cam.effectSettings(), false, 1);
-    const asked = [flags & 0x10 ? ram.r32(0x80062a90 | 0) : 0, flags & 0x400000 ? ram.r32(0x80062aa0 | 0) : 0].filter((n) => n !== 0);
+    const asked = [flags & 0x10 ? ram.r32(0x80067738 | 0) : 0, flags & 0x400000 ? ram.r32(0x80067748 | 0) : 0].filter((n) => n !== 0);
     const fields = particleFields(ram, rt, 1);
     if (fields.length !== asked.length) fail(`${f}: ${fields.length} fields for ${asked.length} counts`);
     fields.forEach((field, i) => {

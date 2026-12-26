@@ -77,7 +77,7 @@ export class Player {
   /** The game's option word g[32] (8006CBF0): bit 0 = "PAD: DIRECT". */
   private writeJetpack(): void {
     const ram = this.rt.ram;
-    if (this.direct !== null) ram.w32(0x8006cbf0 | 0, (ram.r32(0x8006cbf0 | 0) & ~1) | (this.direct ? 1 : 0));
+    if (this.direct !== null) ram.w32(0x80068f78 | 0, (ram.r32(0x80068f78 | 0) & ~1) | (this.direct ? 1 : 0));
   }
 
   /**
@@ -86,7 +86,7 @@ export class Player {
    */
   private followJetpack(): void {
     if (this.direct === null) return;
-    const now = (this.rt.ram.r32(0x8006cbf0 | 0) & 1) !== 0;
+    const now = (this.rt.ram.r32(0x80068f78 | 0) & 1) !== 0;
     if (now === this.direct) return;
     if (this.rt.paused) this.direct = now;
     else this.writeJetpack();
@@ -142,7 +142,7 @@ export class Player {
         },
         look: () => {
           const p = ram.r32(G.player);
-          return p ? { free: (ram.r32(p + 0xac) & 0x80) !== 0, facing: ram.r32(p + 0x70), byFacing: (ram.r32(p + 0x100) & 0x4000000) !== 0, held: ram.r32(0x80069948 | 0) } : null;
+          return p ? { free: (ram.r32(p + 0xac) & 0x80) !== 0, facing: ram.r32(p + 0x70), byFacing: (ram.r32(p + 0x100) & 0x4000000) !== 0, held: ram.r32(0x80065bf4 | 0) } : null;
         },
         musicStart: () => rt.sound.musicStart(),
       };
@@ -162,12 +162,12 @@ export class Player {
       const record = header + SPAWNS + index * SPAWN_SIZE;
       const zoneEid = ram.r32(record) >>> 0;
       // camera_set_path eases from the angles g_cameraRot (80060800) the level before left
-      if (this.carry) for (let a = 0; a < 3; a++) this.camera.rotation[a] = ram.r32((0x80060800 + 4 * a) | 0);
+      if (this.carry) for (let a = 0; a < 3; a++) this.camera.rotation[a] = ram.r32((0x80065cfc + 4 * a) | 0);
       if (!this.camera.start(zoneEid, ram.r32(record + 4), progress)) this.camera.restart();
       // the load outlasts the camera's blend from the level before
       this.camera.tick(rt.loadedClock);
       // main_loop after a reload (g_nextLevelId −2): level_restore_checkpoint (8002F6C8) of record 0
-      if (this.carry?.reload) rt.checkpointRestore(0x80060958 | 0);
+      if (this.carry?.reload) rt.checkpointRestore(0x80065dd8 | 0);
       const p = ram.r32(G.player);
       if (p && ram.r32(p + 4) === 3) {
         this.obj = p;
@@ -233,19 +233,19 @@ export class Player {
     const rt = this.rt;
     if (zoneEid !== null) rt.enterZone(this.zone(zoneEid));
     // camera_update (80026CA0), when it ran this frame, set g_gameMode (8006CBB4) from the zone flags
-    if (gameMode !== null) rt.ram.w32(0x8006cbb4 | 0, gameMode);
-    rt.ram.w32(0x80060914 | 0, steerYaw);
+    if (gameMode !== null) rt.ram.w32(0x80068f3c | 0, gameMode);
+    rt.ram.w32(0x80065da4 | 0, steerYaw);
     if (camera) {
       // camera_setup_matrices (80017BC4): g_cameraPos (800607F4, x.8) and g_cameraRot (80060800); objects that sit
       // in front of the camera (the HUD counters, the warp-in light) place themselves from these
       for (let a = 0; a < 3; a++) {
-        rt.ram.w32((0x800607f4 | 0) + 4 * a, camera.position[a]);
-        rt.ram.w32((0x80060800 | 0) + 4 * a, camera.rotation[a]);
+        rt.ram.w32((0x80065cf0 | 0) + 4 * a, camera.position[a]);
+        rt.ram.w32((0x80065cfc | 0) + 4 * a, camera.rotation[a]);
       }
       // camera_set_path's projection distance H (80060884, property 0x130), for what projects points itself: the
       // scripts' vector sub-op 1 (FUN_8001ED60), text, the stars
       // (FUN_80016C58 makes it smaller while the pause screen shrinks the picture)
-      if (camera.projection !== undefined) rt.ram.w32(0x80060884 | 0, shrunkProjection(camera.projection, rt.nextShift));
+      if (camera.projection !== undefined) rt.ram.w32(0x80065d54 | 0, shrunkProjection(camera.projection, rt.nextShift));
       // camera_setup_matrices goes on (80017F48-80018150):
       // - SetGeomOffset (8004EFE8) with the screen shake g[2] (8006CB78) >> 8 added down, kept for this frame's
       //   projections; then, unless paused, the shake swings to the other side one step smaller (n > 0: 1 − n, n < 0:
@@ -253,38 +253,38 @@ export class Player {
       // - g[37]-g[42] (8006CC04-8006CC18) = g_cameraPos and g_cameraRot, for the scripts (the warp room's portal rings
       //   look up the yaw g[41], CHeOC state 17)
       // - g[15] (8006CBAC) = 80060914, and 80060930 / 80060934 / 80060938 = sin12 / 0 / cos12 of it, >> 4
-      const shake = rt.ram.r32(0x8006cb78 | 0) >> 8;
+      const shake = rt.ram.r32(0x80068f00 | 0) >> 8;
       rt.screenShake = shake;
-      if (!rt.paused && shake) rt.ram.w32(0x8006cb78 | 0, (shake < 1 ? ~shake : 1 - shake) << 8);
-      else if (!rt.paused) rt.ram.w32(0x8006cb78 | 0, 0);
+      if (!rt.paused && shake) rt.ram.w32(0x80068f00 | 0, (shake < 1 ? ~shake : 1 - shake) << 8);
+      else if (!rt.paused) rt.ram.w32(0x80068f00 | 0, 0);
       for (let a = 0; a < 3; a++) {
-        rt.ram.w32((0x8006cc04 | 0) + 4 * a, rt.ram.r32((0x800607f4 | 0) + 4 * a));
-        rt.ram.w32((0x8006cc10 | 0) + 4 * a, rt.ram.r32((0x80060800 | 0) + 4 * a));
+        rt.ram.w32((0x80068f8c | 0) + 4 * a, rt.ram.r32((0x80065cf0 | 0) + 4 * a));
+        rt.ram.w32((0x80068f98 | 0) + 4 * a, rt.ram.r32((0x80065cfc | 0) + 4 * a));
       }
-      const yaw = rt.ram.r32(0x80060914 | 0);
-      rt.ram.w32(0x8006cbac | 0, yaw);
-      rt.ram.w32(0x80060930 | 0, rt.sin(yaw) >> 4);
-      rt.ram.w32(0x80060934 | 0, 0);
-      rt.ram.w32(0x80060938 | 0, rt.cos(yaw) >> 4);
+      const yaw = rt.ram.r32(0x80065da4 | 0);
+      rt.ram.w32(0x80068f34 | 0, yaw);
+      rt.ram.w32(0x80065dc0 | 0, rt.sin(yaw) >> 4);
+      rt.ram.w32(0x80065dc4 | 0, 0);
+      rt.ram.w32(0x80065dc8 | 0, rt.cos(yaw) >> 4);
       // FUN_80020A24 (from camera_setup_matrices): the zone's object render mode and values
       for (const [at, v] of camera.objectSettings?.(this.renderGlobals[2]) ?? []) rt.ram.w32(at, v);
       if (camera.effectSettings) {
-        stepEffects(rt.ram, rt.ram.r32(0x80062ad8 | 0), camera.effectSettings(), rt.paused, rt.ram.r32(G.updateMask));
+        stepEffects(rt.ram, rt.ram.r32(0x80067a28 | 0), camera.effectSettings(), rt.paused, rt.ram.r32(G.updateMask));
         this.fields = particleFields(rt.ram, rt, rt.ram.r32(G.updateMask));
       }
       // under g_updateMask 0x1000000 (80021710): the maps that raise the ground around Crash, by g[144] (8006CDB0)
       const crash = rt.ram.r32(G.player);
       this.ground = rt.ram.r32(G.updateMask) & 0x1000000 && crash && this.dirt
-        ? groundMaps(this.dirt, rt.ram.r32(0x8006cdb0 | 0), rt.ram.r32(crash + 0x60) >> 8, rt.ram.r32(crash + 0x68) >> 8) : null;
+        ? groundMaps(this.dirt, rt.ram.r32(0x80069138 | 0), rt.ram.r32(crash + 0x60) >> 8, rt.ram.r32(crash + 0x68) >> 8) : null;
       // under flags 0x800004 and 0x100 the two light points: the objects in 8006CC48 (80062A58 / A5C) and 8006CD50
       // (80062A60 / A64), camera-relative in world units as (y & 0xFFFE) << 16 | x and z; far away (0x80008000,
       // −0x8000) without. 0x100's setup comes second and also leaves 8006CC48's far while 8006CC4C >> 8 is 0
-      const zoneFlags = rt.ram.r32(0x80062ad8 | 0);
+      const zoneFlags = rt.ram.r32(0x80067a28 | 0);
       if (zoneFlags & 0x800104) {
-        const cam = [0, 1, 2].map((a) => rt.ram.r32((0x800607f4 + 4 * a) | 0));
-        for (const [ptr, at] of [[0x8006cc48, 0x80062a58], [0x8006cd50, 0x80062a60]]) {
+        const cam = [0, 1, 2].map((a) => rt.ram.r32((0x80065cf0 + 4 * a) | 0));
+        for (const [ptr, at] of [[0x80068fd0, 0x80067700], [0x800690d8, 0x80067708]]) {
           const o = rt.ram.r32(ptr | 0);
-          const off = zoneFlags & 0x100 && ptr === 0x8006cc48 && rt.ram.r32(0x8006cc4c | 0) >> 8 === 0;
+          const off = zoneFlags & 0x100 && ptr === 0x80068fd0 && rt.ram.r32(0x80068fd4 | 0) >> 8 === 0;
           const d = (a: number) => (rt.ram.r32((o + 0x60 + 4 * a) | 0) - cam[a]) >> 8;
           rt.ram.w32(at | 0, o && !off ? ((d(1) & 0xfffe) << 16) | (d(0) & 0xffff) : 0x80008000 | 0);
           rt.ram.w32((at + 4) | 0, o && !off ? d(2) : -0x8000);
@@ -334,7 +334,7 @@ export class Player {
    */
   get renderGlobals(): [number, number, number] {
     const r = this.rt.ram;
-    return [r.r32(0x8006cd90 | 0) >>> 0, r.r32(0x8006cd94 | 0), r.r32(0x8006cdc4 | 0)];
+    return [r.r32(0x80069118 | 0) >>> 0, r.r32(0x8006911c | 0), r.r32(0x8006914c | 0)];
   }
 
   /**
@@ -392,7 +392,7 @@ export class Player {
   /** What camera_update follows (80026CA0): Crash's position, or 8006CD70 while g_updateMask has 0x20000. */
   cameraTarget(): number[] {
     const ram = this.rt.ram;
-    if (this.obj && ram.r32(G.updateMask) & 0x20000) return [0, 4, 8].map((o) => ram.r32((0x8006cd70 + o) | 0));
+    if (this.obj && ram.r32(G.updateMask) & 0x20000) return [0, 4, 8].map((o) => ram.r32((0x800690f8 + o) | 0));
     return this.position();
   }
 

@@ -2,8 +2,8 @@
 // reads them from its copy of RAM). Angles are 12-bit: 0x1000 = a full turn; results are 1.0 = 0x1000.
 const LOAD = 0x80010000;
 const HEADER = 0x800;
-const SIN_TABLE = 0x8005bcb0; // quarter-wave sine, 0x401 halfwords (8003A9B8)
-const ATAN_TABLE = 0x8005dfcc; // atan2 8004F078
+const SIN_TABLE = 0x8005c91c; // quarter-wave sine, 0x401 halfwords (8003A9B8)
+const ATAN_TABLE = 0x8005f6b8; // atan2 8004F078
 
 export class Trig {
   private readonly sinT: Int16Array;

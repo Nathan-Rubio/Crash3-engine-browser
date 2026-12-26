@@ -14,8 +14,8 @@ export const SPAWN = 0x13c;
 export const KILL = 0x13b;
 
 /** The queue (8006302C, 12-byte entries) and its length (8005F3B8). */
-const QUEUE = 0x8006302c | 0;
-const COUNT = 0x8005f3b8 | 0;
+const QUEUE = 0x80067a38 | 0;
+const COUNT = 0x80060a94 | 0;
 /** Room for 0x80 entries before the next global the game keeps there (not traced; the levels need far fewer). */
 const MAX = 0x80;
 
@@ -88,9 +88,9 @@ export class SpawnQueue {
   run(zone: number, only = -1): void {
     const rt = this.rt;
     const ram = rt.ram;
-    ram.w32(0x8006cdf0 | 0, 0);
-    ram.w32(0x8006cdf8 | 0, 0);
-    ram.w32(0x8006cdf4 | 0, 0x19000);
+    ram.w32(0x80069210 | 0, 0);
+    ram.w32(0x80069218 | 0, 0);
+    ram.w32(0x80069214 | 0, 0x19000);
     for (let i = ram.r32(COUNT) - 1; i >= 0; i--) {
       const e = QUEUE + 12 * i;
       const request = ram.r32(e + 8);

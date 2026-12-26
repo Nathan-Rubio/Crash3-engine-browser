@@ -67,16 +67,16 @@ for (const d of ["S0", "S1", "S2", "S3"]) for (const f of readdirSync(join(dir, 
   const killed = new Set<number>();
   const kill = rt.kill.bind(rt);
   rt.kill = (o: number, event: boolean) => (killed.add(o), kill(o, event));
-  const restores = ram.r32(0x8006cb84 | 0);
+  const restores = ram.r32(0x80068f0c | 0);
   rt.sendEvent(0, crash, 0x900, 0, 0);
   let before = loose(), left = -1, leftFruit = 0, kinds = "";
   for (let i = 0; i < 500; i++) {
     before = loose();
     killed.clear();
     // (a level may not take the event at once, while he warps in or is being carried)
-    if (i % 100 === 99 && ram.r32(0x8006cd18 | 0) === 0) rt.sendEvent(0, crash, 0x900, 0, 0);
+    if (i % 100 === 99 && ram.r32(0x800690a0 | 0) === 0) rt.sendEvent(0, crash, 0x900, 0, 0);
     frame();
-    if (ram.r32(0x8006cb84 | 0) === restores) continue;
+    if (ram.r32(0x80068f0c | 0) === restores) continue;
     const stay = before.filter((o) => !killed.has(o) && ram.r32(o + 4) === 3);
     left = stay.length;
     // the only ones that may stay are flagged to (+0xAC & 0x1000000, +0x100 & 0x40000)

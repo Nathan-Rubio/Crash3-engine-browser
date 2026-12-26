@@ -9,8 +9,8 @@ import { entryEid } from "../nsf.ts";
 import type { GoolRuntime } from "./runtime.ts";
 import { isqrt } from "./runtime.ts";
 
-const NAME = 0x8005f208 | 0; // "vcm?X"
-const ALPHABET = 0x8005b198 | 0;
+const NAME = 0x800609c4 | 0; // "vcm?X"
+const ALPHABET = 0x8005bc58 | 0;
 const OUTSIDE = 0x2000;
 const STRAIGHT = 0x8000, FALLS = 0x4000;
 const FAR = 0x7fffffff;
@@ -21,7 +21,7 @@ const square = (v: number) => Math.imul(v, v);
 /** The channel table's item in the runtime's memory; 0 when the level has none. */
 export function channelTable(rt: GoolRuntime): number {
   const ram = rt.ram;
-  const level = ram.r32(ram.r32(0x8006759c | 0) + 8);
+  const level = ram.r32(ram.r32(0x80061044 | 0) + 8);
   const name = [0, 1, 2, 3, 4].map((i) => String.fromCharCode(ram.u8at(i === 3 ? (ALPHABET + level) | 0 : NAME + i))).join("");
   const entry = ram.entry(entryEid(name));
   return entry ? ram.r32(entry + 0x10) : 0;
@@ -122,13 +122,13 @@ function slide(rt: GoolRuntime, table: number, pos: number[], move: number[], op
  */
 export function holdInChannel(rt: GoolRuntime, obj: number, pos: number[], move: number[]): void {
   const ram = rt.ram;
-  const flags = ram.r32(0x80062ad8 | 0);
-  if (!(ram.r32(0x8006cb94 | 0) & 0x4000000) || !(flags & 0x20000)) return;
+  const flags = ram.r32(0x80067a28 | 0);
+  if (!(ram.r32(0x80068f1c | 0) & 0x4000000) || !(flags & 0x20000)) return;
   const open = (flags & 0x40000) !== 0;
   if (open && !(ram.r32(obj + 0x100) & 0x20000000)) return;
   const table = channelTable(rt);
   if (!table) return;
-  const player = ram.r32(0x8005f38c | 0);
+  const player = ram.r32(0x80060a90 | 0);
   const margin = flags & 0x200 && player && ram.r32(player + 0x100) & 0x20000000 ? 0x1c2 : open ? 0x200 : 0x40;
   const again = (flags & 0x80000) !== 0;
   const length = again ? isqrt((square(move[0] >> 8) + square(move[2] >> 8)) | 0) || 1 : 1;

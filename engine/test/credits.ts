@@ -20,7 +20,7 @@ const fail = (s: string) => {
   problems++;
   console.log(`  PROBLEM ${s}`);
 };
-const FADE = 0x8006cd18 | 0, H = 0x80060884 | 0;
+const FADE = 0x800690a0 | 0, H = 0x80065d54 | 0;
 
 for (const [level, next] of [["29", 0x02], ["28", 0x3c]] as const) {
   const f = files.find((x) => x.endsWith(`${level}.NSF`))!;

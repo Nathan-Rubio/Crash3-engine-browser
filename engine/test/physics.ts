@@ -51,7 +51,7 @@ for (const f of files) {
       let b = bits;
       if (b & 1) b &= ~4;
       if (b & 8) b &= ~2;
-      const t = P.padDirTable + 12 * b;
+      const t = P.padDirTable + 16 * b;
       const got = [ram.r32(P.pads + 0x40), ram.r32(P.pads + 0x38), ram.r32(P.pads + 0x3c)];
       const want = b ? [ram.r32(t), ram.r32(t + 4), ram.r32(t + 8)] : [8, got[1], 0];
       if (got.join() !== want.join()) bad(`pad ${(bits << 12).toString(16)}: ${got} instead of ${want}`);

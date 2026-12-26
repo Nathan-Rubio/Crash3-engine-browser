@@ -8,7 +8,7 @@
 // test its box and take it off the list again (FUN_8002CA1C), as the game does.
 //
 // The list is kept where the game keeps it, so its quirks carry over: 0x60 entries at most (a 97th replaces the last
-// one), and a selector test that finds no box for the sender still takes two entries off the list.
+// one; 0x48 in Crash 3), and a selector test that finds no box for the sender still takes two entries off the list.
 //
 // Box entries (8 words for kind 0, 0x11 for kind 1): +0 kind, +4 object, +8..+0x1C the box x0, y0, z0, x1, y1, z1. Kind 1
 // (a box turned with the object's matrix; only 11 boxes on the disc, in 5 platform animations) keeps its local box
@@ -27,14 +27,15 @@ export const BOX_EDGES = [0, 1, 2, 10, 3, 4, 5, 1, 6, 7, 8, 4, 9, 10, 11, 7, 6, 
 const cdiv = (a: number, b: number) => (a / b) | 0;
 
 const S = {
-  next: 0x8006cb68 | 0, // where the next entry goes
-  count: 0x8006cb6c | 0,
-  list: 0x8006cdfc | 0, // pointers to the entries, in the order they were added
-  buffer: 0x8006cf7c | 0, // the entries themselves (0x1000 bytes)
-  player: 0x8005f38c | 0,
-  pathFlags: 0x80062ad8 | 0,
+  next: 0x80068ef0 | 0, // where the next entry goes
+  count: 0x80068ef4 | 0,
+  list: 0x80069228 | 0, // pointers to the entries, in the order they were added
+  buffer: 0x80069348 | 0, // the entries themselves (0x900 bytes)
+  player: 0x80060a90 | 0,
+  pathFlags: 0x80067a28 | 0,
 };
-const MAX = 0x60;
+/** Crash 3 (solid_register 8002D0E8): 72 entries, and 0x240 words of them. */
+const MAX = 0x48, WORDS = 0x240;
 
 /** A box as six numbers: x0, y0, z0, x1, y1, z1. */
 export type Box = number[];
@@ -118,9 +119,10 @@ export class SolidObjects {
       rec = frame + 0x18 + part * 0x28;
       kind = ram.r32(rec) & 7;
     }
-    if (ram.r32(S.count) > MAX - 1) this.pop();
+    if (ram.r32(S.count) > MAX - 1 || (ram.r32(S.next) - S.buffer) >> 2 > WORDS - 1) this.pop();
     if (kind !== 1) kind = 0;
     const e = ram.r32(S.next);
+    if (e + (kind === 1 ? 0x44 : 0x20) >= S.buffer + 4 * WORDS) return 0;
     const n = ram.r32(S.count);
     ram.w32(S.list + 4 * n, e);
     ram.w32(S.next, e + (kind === 1 ? 0x44 : 0x20));

@@ -25,7 +25,11 @@ Prepared at the end of the Crash 2 project. Done:
 - Plan step 3: 257 functions and 45 globals named by `tools/ghidra_scripts/NameCrash3.java` (sections "Named so far", "Entry type
   handlers", "GOOL opcodes", "Camera modes").
 
-Not done: "Plan" from step 4 on.
+- Plan step 4: the engine uses Crash 3's addresses and the layouts that go with them (section "Addresses moved").
+  Levels 10 and 14 open in the browser at their real start with scenery, some objects and the game camera; Crash is not
+  drawn, and stays in state 0.
+
+Not done: "Plan" from step 5 on.
 
 ## Disc (checked 2026-12-26)
 
@@ -184,6 +188,70 @@ counts are over all 2634 paths of the disc.
   camera_grid_find_path 80023170, which looks for the neighbour in the links (0x109).
 - camera_mode_800 also puts the camera at that object's place and angles after choosing the path.
 
+## Addresses moved (2026-12-26)
+
+**Rule** (also in `engine/src/addr.ts`): an address in the engine's code is Crash 3's; one in a comment is still Crash 2's,
+unless the comment says Crash 3, until that function is ported again. They were moved in place, not gathered in one file:
+most already have names in the tables at the top of their files (`G`, `P`, `CK`, `DEMO`, `S`).
+
+How they were found: the same instruction in matched functions of both programs, tables by content, then reading the code
+where the two disagreed. All 8005xxxx-8006xxxx below; Crash 2 on the left, the first three digits (800) left out.
+
+- 6CB10-6CDE7 (object system, GOOL globals): each is 0x3C78 lower in Crash 3. Script global numbers are unchanged;
+  Crash 3 adds new ones at the end.
+  4400C→3E754, 44178→3F044, 4427C→3D470, 44334→40C20, 443EC→3D030, 44410→3D054, 44468→3CFA8, 444BC→3D078,
+  444E0→3EBE0, 44558→3E67C, 44594→3D0C0, 445B8→3CE70, 446F0→3D3AC, 447DC→3EC34, 5B198→5BC58, 5B440→5BF00,
+  5B500→5C000, 5B520→5C074, 5B650→5C1B0, 5B690→5C1F0, 5B708→5C270, 5B7B0→5C380, 5B7C4→5C398, 5B7D8→5C3B0,
+  5B7EC→5C3C8, 5B800→5C3E0, 5B814→5C3F8, 5B828→5C410, 5B83C→5C428, 5B850→5C440, 5B864→5C458, 5B878→5C470,
+  5B88C→5C488, 5B8B8→5C4BC, 5B8C8→5C4D0, 5B8DC→5C4E8, 5B914→5C5E8, 5BB68→5C7D4, 5BB78→5C7E4, 5BC18→5C884,
+  5BCB0→5C91C, 5C500→5C014, 5C514→5D120, 5C650→5D268, 5DFCC→5F6B8, 5F17C→60878, 5F180→6087C, 5F18C→60888,
+  5F1EC→60924, 5F1F4→60928, 5F204→609C0, 5F208→609C4, 5F220→609D4, 5F224→609D8, 5F290→60A20, 5F294→60A24,
+  5F298→60A28, 5F29C→60A2C, 5F2D0→60AC8, 5F2FC→60AFE, 5F300→60B00, 5F374→60A60, 5F388→60A64, 5F38C→60A90,
+  5F3B4→60AB4, 5F3B8→60A94, 5F3D8→60A88, 5F3EC→60ABC, 5F3F0→60AC0, 5F494→6AED8, 5F4A0→6C2C8, 607F4→65CF0,
+  60800→65CFC, 60804→65D00, 60808→65D04, 60884→65D54, 608CC→65D5C, 608D0→65D60, 60914→65DA4, 60930→65DC0,
+  60934→65DC4, 60938→65DC8, 60944→69034, 60958→65DD8, 6097C→65DFC, 60980→65E00, 60984→65E04, 619B8→66A44,
+  62A3C→676E4, 62A40→676E8, 62A44→676EC, 62A58→67700, 62A60→67708, 62A6C→67714, 62A70→67718, 62A74→6771C,
+  62A78→67720, 62A7C→67724, 62A80→67728, 62A84→6772C, 62A88→67730, 62A8C→67734, 62A90→67738, 62A94→6773C,
+  62A98→67740, 62A9C→67744, 62AA0→67748, 62ACC→67A1C, 62AD0→67A20, 62AD4→67A24, 62AD8→67A28, 62ADC→67A2C,
+  62AE0→67A30, 62AE4→67A34, 6302C→67A38, 63450→61A7C, 6759C→61044, 675AC→61054, 675B0→61058, 67950→613F8,
+  67FE4→67E40, 68FE4→68E40, 6935C→6AEE8, 69718→6C2D8, 6991C→65BC8, 69920→65BCC, 69921→65BCD, 69926→65BD2,
+  69927→65BD3, 69944→65BF0, 69948→65BF4, 69958→65C04, 6995C→65C08, 69960→65C0C, 6B1C4→6B688, 6CDF0→69210,
+  6CDF4→69214, 6CDF8→69218, 6CDFC→69228, 6CF7C→69348, 6DF7C→69C48, 6DFE8→69CB4.
+- Object draw routines, by their place in the two draw-kind tables: the matrix builders and transforms are in the same
+  order. The sprite routine 44830 is 3D524 by likeness only.
+
+**Layouts that changed**, applied in the engine:
+
+- Frame context: dt at +0x18 (was +0x14), clock +0x10 (was +0xC). Physics divides by 0x3FC, not 0x400.
+- Pads: 0x50 bytes a record (was 0x4C). D-pad table 8005BF00: 16 bytes a row (was 12), with stick x and y added.
+- Player movement table 8005C380: six words a row (was five; the new fifth one is the slowing with no direction held), and
+  the row is chosen by the player's state, obj+0x100 >> 28 (`walk` in `physics.ts` is ported from 8001E78C). The wanted
+  heading is at obj+0x16C and the steering time at +0x170, 4 higher than before.
+- Zone header: from +0x27C on, everything is 0x40 further (flags +0x2DC, active +0x2BC, music +0x2E4, fog +0x2F4).
+- Level header: the start position is at +0x2E8 + 0x18 * record. This was missed in step 2 and put Crash at 6396347F.
+- Checkpoint record: 0xC6C bytes (was 0x1060): +0x3C g[170], +0x48 the 0x300 entity flags, +0xC48 g[62], +0xC4C pages.
+  Record 1 is 80066A44. The PBAK header is shorter by the same amount.
+- Entity flags: 0xC00 bytes (was 0x1000). Solid list: 72 entries (was 96) in 0x900 bytes.
+- Warp room start: byte pairs {level, record} at 8005C5E8.
+- New game and options values: ported from 8002FBD0, 8002FC50, 8002FCA0; per-attempt values from 8002FDC4.
+
+**Not moved**: kept apart with `crash2(...)`, 1 MB higher, so they cannot overwrite Crash 3's data.
+
+- 5F210, 5F214, 5F4AC (wave phases) and 62AB4-62ABC (depth fade): no counterpart found. Property 0x1DE is not used in Crash 3.
+- 5F264-5F31C (memory card), 69334-69358 (picture streams): in `WARPSCUS.BIN`'s code, not read yet.
+- 10804 (three zero words used as angles).
+- `test/channel.ts` and `test/ground.ts` run Crash 2 code by address, and need Crash 3's routines first.
+
+**Known differences left for later**: render modes are numbered differently (the default is 6, was 1; the engine still
+uses Crash 2's numbers for its own defaults); obj+0x100 state bits in `effect` and `player.ts`; the hoverboard-like state 10
+in 8001E78C; box records in model frames moved by 4 (solid_register 8002D0E8).
+
+Tests after the move (`node test/<name>.ts ../extracted`): `levels`, `music`, `scenery`, `slst` and `streams` pass, as before. `gool`:
+the 0E loop and all "matrix builder" errors are gone; 10 levels have faults, mostly opcodes 0x4F and 0x51.
+New faults, now that Crash is in the level: WEfOC in 1B (state 31), and in 11 `ChoOC` sends event 0xC00 to something that is
+not an object, which stops `soundends`. `collision`: "never landed" on 28 levels, where before Crash was not over any floor.
+The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
+
 ## Expected differences from Crash 2 (from general knowledge of the game; all unverified)
 
 - Models: compressed animation frames; speech, and lip movement in the holograms.
@@ -199,8 +267,7 @@ counts are over all 2634 paths of the disc.
 1. **Set up**: done 2026-12-26.
 2. **Level index**: done 2026-12-26.
 3. **Name the program**: done 2026-12-26 (`NameCrash3.java`).
-4. **Move the addresses**: about 350 lines in `engine/src` name Crash 2 addresses, most in `gool/runtime.ts`, then `gool/physics.ts`,
-   `player.ts`, `effects.ts`, `objmesh.ts`, `gool/collision.ts`. Consider gathering them in one file while doing it.
+4. **Move the addresses**: done 2026-12-26 (section "Addresses moved").
 5. **GOOL**: opcodes 0x4F-0x51 (read, see "GOOL opcodes") and changes in the others; the disassembler, then the interpreter on every level.
 6. **See it**: worlds, zones, camera, then the new model format, then sprites and text.
 7. **Play it**: physics, collision, solids, spawning, deaths, level changes; then sound, memory card, warp room, HUD, pause.
