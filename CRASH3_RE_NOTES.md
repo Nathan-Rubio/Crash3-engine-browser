@@ -37,11 +37,14 @@ Prepared at the end of the Crash 2 project. Done:
   drawn, textured and animated in 10, 0C and 1B, HUD, Continue screen, title text and stars. The sea of the
   water levels and the ground of the flying levels draw too (section "The sea and the flying levels' ground").
 
+- Plan step 8, begun: the jet ski (section "The jet ski and the stick") and the flying levels, which can be played to their ends
+  (section "The flying levels").
+
 - Plan step 7, first part: **levels can be played**: Crash lands, walks, jumps, spins, breaks crates, dies, comes back, and
   pauses (section "Playing"). Seen in the browser in 02 0A 0C 0E 10 12 14 1B 26. Left of step 7: the memory card and the rest of
   the warp room's own code (`WARPSCUS.BIN`), and the open points at the end of that section.
 
-Not done: the rest of step 7, and the plan from step 8 on.
+Not done: the rest of steps 7 and 8, and the plan from step 9 on.
 
 ## Disc (checked 2026-12-26)
 
@@ -308,6 +311,21 @@ draws in one of four orders by the camera's yaw, ours makes every cell and uses 
 - `test/waves.ts` runs the game's own code for the step, the wake and the landing against ours: 4,000 of each in every sea level, no
   differences. The drawing of the wake was only looked at.
 
+## The flying levels (2026-12-26)
+
+- 13 (blimps), 17 (bombers), 1F (rings) and 05 (N. Gin) run to their ends. `test/flight.ts` flies them with the pad only and checks that
+  each asks for the next level: 2, 2, 2 and 3A. It refills the health in 05 and 17, because the autopilot does not dodge.
+- Player state 13 (obj+0x100 >> 28): the program only changes how far away things are solid (0x1F4000, 8001D16C). Scripts WiljC (states 40 to 43 of WillC) and Wil5C (05,
+  states 36 to 38) move it. Controls: D-pad steers, **Circle or R1 fires, X brakes, Square rolls**. Health is v41 (0 to 100, x.8).
+- A blimp falls after 10 hits (v41 of ZeppC). A bomber shot from close by keeps its guns on the hidden wreck (BOMOC state 5): its script
+  only removes them (event 81) when the level of detail changes. The kill has been counted by then.
+- After the boss, 05 waits for Triangle at the message (NGinC state 12, @4c4).
+- New in `objectSettings`, from 80021E94: g[164]-g[167] (80069188-80069194) from property 0x2F9 under flag 0x4000000 (WiltC in 0A and
+  11) and g[192] (800691F8) from property 0x345 (PartC). They stayed 0 before; no flying level sets either.
+- Globals the scripts read that the engine still doesn't set: g[91] (80069064, the screen's x shift), g[101] g[100] g[112] g[113]
+  (the pad's vibration). g[195] (80069204) is 0 or the graphics chip's type.
+- Not compared with the real game in DuckStation.
+
 ## Object models (2026-12-26, `objmodel.ts`, `objmesh.ts`, `gool/water.ts`)
 
 - An animation frame no longer names its model: the script's animation record does (+0xC model, +0x10 frames). The
@@ -402,12 +420,12 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
   kind 5 (8003FC18): flat 0x204088, the pixel 0x1111, so four texels of palette entry 1. The picture in the file (a grey ramp) is only a
   placeholder. The shadow objects are at 800690C4 and 800691E0, the owners' draw records at 80060A98 / 80060A9C. The table 8005C230
   is the flash setup by emitter kind (record word 10).
-- **Tests:** pass: camera collide collision death fade gool leftovers levelchange levels music objects pause physics scenery slst
+- **Tests:** pass: camera collide collision death fade gool leftovers levelchange levels music objects pause physics flight scenery slst
   spawns streams touch turned waves. Fail: `soundends` (the spin's sound spn0A stops after about 14 frames in 12 and 1E; not known whether
   Crash 3's script does that, and the test finds no spins in 11), `sound` (28, 3A, 3B: no music; the test may read a Crash 2 offset),
   `effects` (title without stars in the test), `entities` (a camera item in 0D). Written for Crash 2's levels and not moved over:
   credits demo disc gooldis goolformat ground jetpack looks mud snowgo.
-- **Open:** memory card (WARPSCUS.BIN); jet ski waves 80044CA0; opcode 0x43 sub 0; nothing here compared with
+- **Open:** memory card (WARPSCUS.BIN); opcode 0x43 sub 0; nothing here compared with
   the real game in DuckStation.
 
 ## Expected differences from Crash 2 (from general knowledge of the game; all unverified)

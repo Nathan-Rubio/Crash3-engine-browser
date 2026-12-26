@@ -1507,6 +1507,13 @@ export class GameCamera {
     if (flags & 0x8800004) (mode = 8), (sprites = 5);
     if (flags & 0x8000000) out.push([0x80067a10 | 0, 0x282c300]);
     out.push([0x80067a1c | 0, mode], [0x80067a2c | 0, sprites]);
+    // new in Crash 3 (80021E94): under flag 0x4000000 the four values of property 0x2F9 of the path's item 1 (80065D68),
+    // << 8, in g[164]-g[167]; property 0x345 of the settings item (80065D6C; 0 without) in g[192], which the particles
+    // of PartC add to their v54
+    const selected = (id: number) => (this.settings ? find(this.settings, id, at, 0, 3)?.values ?? null : null);
+    const own = (id: number) => (this.rot ? find(this.rot, id, at, 0, 3)?.values ?? null : null);
+    out.push([0x800691f8 | 0, (selected(0x345)?.[0] ?? 0) | 0]);
+    if (flags & 0x4000000) own(0x2f9)?.slice(0, 4).forEach((v, i) => out.push([(0x80069188 + 4 * i) | 0, v << 8]));
     return out;
   }
 
