@@ -247,10 +247,10 @@ export class GoolRuntime {
     ram.w32(G.pageCount2, 0x25);
     for (let i = 0; i < 0x25; i++) ram.w16(G.pageCount2 + 4 + 0x2c * i + 4, 1);
     this.initObjects();
-    // nsf_open's FUN_800161F8: the memory card manager in the warp room (FUN_80036368); without a card port from the
+    // warp_overlay_load (Crash 3 80016234): the memory card manager in the warp room and the title (800716A0); without a card port from the
     // page, slot 1 is empty
     this.card = new CardManager(ram, nsf, cardPort ?? new CardPort(null));
-    if (ram.r32(header + 8) === 2) this.card.create();
+    if (ram.r32(header + 8) === 2 || ram.r32(header + 8) === 0x3c) this.card.create();
     // the VIDO entry type's handler slot 0 (8005B42C: FUN_80027A38): the stream pool, in levels 2 and 0x3C
     this.streams = new StreamPool(ram, nsf, (word) => this.resolve(word));
     this.streams.create(ram.r32(header + 8));
@@ -710,9 +710,6 @@ export class GoolRuntime {
     ram.w32(0x80068f3c | 0, 0); // g_gameMode
     ram.w32(crash2(0x8005f210), 10); // the wave phases' step and size
     ram.w32(crash2(0x8005f214), 0x7f);
-    ram.w32(crash2(0x8005f268), 1); // the memory card's new-card flag and last flags and state
-    ram.w32(crash2(0x8005f26c), -1);
-    ram.w32(crash2(0x8005f270), -1);
     this.newGame();
   }
 
@@ -790,8 +787,8 @@ export class GoolRuntime {
       ram.w32(0x800691dc | 0, ram.r32(CK.restores));
     }
     if (level !== 0x3a) ram.w32(0x800691f4 | 0, -1);
-    // nsf_close's FUN_800162FC: the warp room's card manager goes (FUN_800363D0), keeping the new-card flag
-    if (ram.r32(G.levelId) === 2) this.card.free();
+    // nsf_close's 80016544 (Crash 3): the card manager of levels 2 and 3C goes (8007170C), keeping the new-card flag
+    if (ram.r32(G.levelId) === 2 || ram.r32(G.levelId) === 0x3c) this.card.free();
     // and the VIDO type's slot 4 (FUN_80027B9C): the streams go (the engine puts back the texture pages they drew in)
     this.streams.free();
     return { memory: ram.bytes(KEEP_START, KEEP_END - KEEP_START).slice(), reload };
@@ -3338,11 +3335,11 @@ export class GoolRuntime {
   /**
    * Crash 3 80017CA8(obj, kind, value). Kinds 0x13 and 0x14 read and write a time record: the table at 8006B0E8, 0x24
    * bytes a level (value >> 8, below 0x28), 9 a record: the name (3 bytes), a word and a halfword. The others are the memory
-   * card's, in the overlay WARPSCUS.BIN (not ported: they go to Crash 2's manager); any other kind gives 1.
+   * card's, in the overlay WARPSCUS.BIN (cardmanager.ts); any other kind gives 1.
    */
   private cardCommand(obj: number, kind: number, value: number): number {
     const ram = this.ram;
-    if (kind !== 0x13 && kind !== 0x14) return [2, 3, 5, 10, 12, 13, 14, 15, 16, 17, 18].includes(kind) ? this.card.command(kind, value) : 1;
+    if (kind !== 0x13 && kind !== 0x14) return this.card.command(kind, value);
     const level = value >> 8;
     const at = (0x8006b0e8 + level * 0x24 + (value & 0xff) * 9) | 0;
     const known = level < 0x28;

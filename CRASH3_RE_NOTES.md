@@ -41,8 +41,8 @@ Prepared at the end of the Crash 2 project. Done:
   ends (sections "The flying levels" and "The motorbike races").
 
 - Plan step 7, first part: **levels can be played**: Crash lands, walks, jumps, spins, breaks crates, dies, comes back, and
-  pauses (section "Playing"). Seen in the browser in 02 0A 0C 0E 10 12 14 1B 26. Left of step 7: the memory card and the rest of
-  the warp room's own code (`WARPSCUS.BIN`), and the open points at the end of that section.
+  pauses (section "Playing"). Seen in the browser in 02 0A 0C 0E 10 12 14 1B 26. Saving and loading work (section
+  "Memory card"). Left of step 7: the open points at the end of that section.
 
 Not done: the rest of steps 7 and 8, and the plan from step 9 on.
 
@@ -220,7 +220,7 @@ Crash 2's single bits. The mask of a protected Crash is 0x402 (was 0x1002).
   28 levels. Falling on, he gets events meant for him on the ground: state 143 or 69, whose code is in `2009I` / `2010I`. As
   in Crash 2 those names are placeholders for outfits a level lacks, on no level of the disc. That is the fault
   `collision` and `touch` still report on levels 14, 15, 20 and 25.
-- op_misc 15's memory card kinds are in the overlay (WARPSCUS.BIN) and still go to Crash 2's memory card code. Command 22 (overlay
+- op_misc 15's memory card kinds are in the overlay (WARPSCUS.BIN), see "Memory card". Command 22 (overlay
   80072194) is not ported.
 - States that change into each other without end stop as a fault after 64 (the game has no limit). WavOC on level 18 did it
   when the camera was left at 0, so the tests without a camera put it where Crash is (`cameraAtCrash`, `test/known.ts`).
@@ -423,7 +423,7 @@ where the two disagreed. All 8005xxxx-8006xxxx below; Crash 2 on the left, the f
 **Not moved**: kept apart with `crash2(...)`, 1 MB higher, so they cannot overwrite Crash 3's data.
 
 - 5F210, 5F214, 5F4AC (wave phases) and 62AB4-62ABC (depth fade): no counterpart found. Property 0x1DE is not used in Crash 3.
-- 5F264-5F31C (memory card), 69334-69358 (picture streams): in `WARPSCUS.BIN`'s code, not read yet.
+- 5F264-5F31C (memory card) and 69334-69358 (picture streams) are in `WARPSCUS.BIN`'s code: see "Memory card"; the streams are ported.
 - 10804 (three zero words used as angles).
 - `test/channel.ts` and `test/ground.ts` run Crash 2 code by address, and need Crash 3's routines first.
 
@@ -461,8 +461,36 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
   Crash 3's script does that, and the test finds no spins in 11), `sound` (28, 3A, 3B: no music; the test may read a Crash 2 offset),
   `effects` (title without stars in the test), `entities` (a camera item in 0D). Written for Crash 2's levels and not moved over:
   credits demo disc gooldis goolformat ground jetpack looks mud snowgo.
-- **Open:** memory card (WARPSCUS.BIN); opcode 0x43 sub 0; nothing here compared with
+- **Open:** opcode 0x43 sub 0; nothing here compared with
   the real game in DuckStation.
+
+## Memory card (2026-12-26, `gool/cardmanager.ts`)
+
+The manager is in `WARPSCUS.BIN` at 8006F9B8-80072094. It is Crash 2's, grown; what is not listed is the same.
+
+| What | Crash 3 |
+|---|---|
+| Struct | [80060908], 0x1D74 bytes, made by 800716A0 for levels **2 and 3C**, freed by 8007170C; g[94] = struct + 0x6F4 |
+| Other words | 8006090C the new-card flag kept between visits (1 in the program); 800721E8 / EC last flags and state (-1), 80072218 / 1C / 20 created, writing, save number (0): the overlay's own, so fresh on every load of it |
+| File | "BASCUS-94244" + 2 digits + 6 random digits, title "Crash Bandicoot 3", one block: title frame, 3 icon frames, 45 frames of game slots |
+| Game slot (4) | 0x58C bytes: +0 version **6**, +4 1 while empty, +0xC name, +0x20 99, +0x28 key of the game, +0x2C 5, +0x70 / +0x74 0xFF, +0x78 progress (the 0x200 bytes at 8006C2D8), +0x2BC best times of 20 levels |
+| Seal | slot 0's +0x24: 0x12345678 + the sum of 0x58C words with itself at 0; slot 0's +0x278: a random key (80071B5C; checked by 80071BD0) |
+
+- **The best times belong to the file, not to a slot:** slot 0 holds levels 0-19 and slot 1 levels 20-39, whatever game is there, and
+  emptying a slot (command 15) keeps them. Storing (13) and loading (14) both merge them with the table in memory, 8006B0E8 (80071E14):
+  the three fastest of both stay, in both places; the fourth record is memory's own.
+- **Loading the game being played** (g[159] equal to the slot's +0x28, and the same name) leaves the progress alone (80072094).
+- Commands (80017CA8): 2 3 5 10 12 13 14 15 16 17 18, and 19 / 20 for the times. Crash 2's 7 and 8 are gone. Format (5) also works from
+  state 4.
+- **The dongle:** a file "BESCES-00000DONGLE" on the card sets g[95] to 0x2A. The title's DonOC waits for that, or for g[68]; without
+  either it crashes the console on purpose after 240 frames. The game sets g[95] = 0x2A itself at boot, so it never happens.
+- The warp room's save pad (WObOC) opens CardC's menu when Crash stands still on it. 80072194 starts the Spyro demo on the disc: not
+  ported.
+- `test/card.ts` runs the game's own code from the overlay against ours (the slots, the times, the seal and its check: no difference),
+  then a session through the manager (unformatted, format, save, read back in 02 and 3C, damaged, full, no card), and last the real menu
+  by pad: save under a name, load on the next visit. In the browser: saved, page reloaded, loaded; the overwrite question.
+- **Not compared with the console:** the card's timing step by step, the file with a real one from an emulator, the messages for a
+  damaged or missing card on screen, deleting a game.
 
 ## Expected differences from Crash 2 (from general knowledge of the game; all unverified)
 
@@ -472,7 +500,7 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
 - Ways to play that need their own movement and camera code: swimming, the jet ski, the motorbike, the biplane, riding
   Pura and the baby T. rex, Coco as a second player character.
 - The analog stick matters more (the bike, the plane). The engine only has the digital pad so far.
-- The memory card save is different (relics, times), so `cardmanager.ts` must be checked field by field.
+- The memory card save is different (relics, times): confirmed, see "Memory card".
 
 ## Plan (first milestones)
 
