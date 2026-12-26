@@ -5,6 +5,7 @@
 // from its neighbours), its path yaw becomes 80060914 (the pad steers relative to it), and its position and angles
 // g_cameraPos / g_cameraRot, as main_loop has them.
 // The objects the runtime queued for drawing each frame come out of draws() (objmesh.ts) for the view.
+import { SPAWN_SIZE, SPAWNS } from "./nsd.ts";
 import { entryName, type Nsf } from "./nsf.ts";
 import { G, GoolRuntime, type LevelCarry } from "./gool/runtime.ts";
 import { SpawnQueue } from "./gool/spawnqueue.ts";
@@ -158,7 +159,7 @@ export class Player {
       // zdat_level_start (8001F9C4): the spawn record (in the warp room, by the level Crash came from)
       const { index, progress } = rt.levelStart();
       const header = ram.r32(G.levelHeader);
-      const record = header + 0x1dc + index * 0x18;
+      const record = header + SPAWNS + index * SPAWN_SIZE;
       const zoneEid = ram.r32(record) >>> 0;
       // camera_set_path eases from the angles g_cameraRot (80060800) the level before left
       if (this.carry) for (let a = 0; a < 3; a++) this.camera.rotation[a] = ram.r32((0x80060800 + 4 * a) | 0);

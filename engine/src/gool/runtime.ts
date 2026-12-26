@@ -8,7 +8,7 @@
 // What needs the world (collision, physics, sound, rendering, pad input) is not ported yet: those calls keep the
 // original handler's stack and operand effects, do nothing else, and are counted in `missing`.
 import { NULL_EID, entryName, type Nsf } from "../nsf.ts";
-import { headerOffset, expectedSize } from "../nsd.ts";
+import { headerOffset, expectedSize, SPAWN_SIZE, SPAWNS } from "../nsd.ts";
 import { Ram, SCRATCHPAD } from "../ram.ts";
 import { ObjectPhysics, P } from "./physics.ts";
 import { SolidObjects, pointInBox, boxesOverlap } from "./solids.ts";
@@ -672,7 +672,7 @@ export class GoolRuntime {
     this.markLevel(ram.r32(header + 8));
     let progress = 0;
     if (ram.r32(0x8005f1f4 | 0) === 1) {
-      const record = header + 0x1dc + index * 0x18;
+      const record = header + SPAWNS + index * SPAWN_SIZE;
       ram.w32(record, ram.r32(0x8006097c | 0));
       ram.w32(0x8005f1f4 | 0, 0);
       ram.w32(record + 4, ram.r32(0x80060980 | 0));

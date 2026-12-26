@@ -10,7 +10,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { PROP, PROP_LAST, propertyInt, propertyList, zoneItems } from "../src/entity.ts";
-import { goolMap } from "../src/nsd.ts";
+import { GOOL_TYPES, goolMap } from "../src/nsd.ts";
 import { entryName, loadNsf, NULL_EID } from "../src/nsf.ts";
 
 const [dir, ...wanted] = process.argv.slice(2);
@@ -89,7 +89,7 @@ for (const id of ids) {
       const eid = propertyInt(item, list, PROP.id);
       if (type === undefined || eid === undefined) { problems.push(`${where}: no type or ID`); continue; }
       const gool = map[type];
-      if (type >= 64 || gool === undefined || gool === NULL_EID) problems.push(`${where}: type ${type} has no GOOL map slot`);
+      if (type >= GOOL_TYPES || gool === undefined || gool === NULL_EID) problems.push(`${where}: type ${type} has no GOOL map slot`);
       else if (nsf.entries.get(gool) && nsf.entries.get(gool)!.type !== 11) problems.push(`${where}: type ${type} slot is not GOOL`);
       if (seenIds.has(eid)) dupes.push(`${eid} (${seenIds.get(eid)}, ${zone})`);
       else seenIds.set(eid, zone);

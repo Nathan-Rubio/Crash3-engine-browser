@@ -1,9 +1,9 @@
-// Lists every level's entries and checks the NSD layout against the NSF (Crash 2):
+// Lists every level's entries and checks the NSD layout against the NSF (Crash 3):
 //   node test/levels.ts <extracted folder> [level hex ids...]
 // Per level: entry types and counts, then checks that fail the run:
-//   - the NSD is exactly as long as nsf_open (80014C68) keeps it: 0x520 + entries × 8 + 0x1DC + spawns × 0x18
+//   - the NSD is exactly as long as nsf_open (80014BC8) keeps it: 0x520 + entries × 8 + 0x2DC + spawns × 0x18
 //   - the header's level ID is the file's; the chunk count is the NSF's
-//   - every EID in the entry table is found through its hash bucket (nsd_find_entry_checked, 80014B90)
+//   - every EID in the entry table is found through its hash bucket (nsd_find_entry_checked, 80014B50)
 //   - every entry-table EID was read from the NSF (an entry or a texture page), and every entry read is in the table
 //   - each entry's location is its chunk (2 × chunk index + 1)
 //   - spawn records start in zones (ZDAT) of this level, GOOL map slots name GOOL entries of this level

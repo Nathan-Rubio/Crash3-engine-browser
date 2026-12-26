@@ -20,7 +20,9 @@ Prepared at the end of the Crash 2 project. Done:
 - Plan step 1: the git repository (github.com/Nathan-Rubio/Crash3-engine-browser, branch `main`) and the Ghidra
   project (see "Setting up Ghidra").
 
-Not done: "Plan" from step 2 on.
+- Plan step 2: the level index reads on all 42 levels (section "Level index").
+
+Not done: "Plan" from step 3 on.
 
 ## Disc (checked 2026-12-26)
 
@@ -48,19 +50,37 @@ Not done: "Plan" from step 2 on.
 | Part | Result |
 |---|---|
 | NSF pages and entries (`nsf.ts`) | read on all 42 levels: SVTX 4366, TGEO 2922, WGEO 445, SLST 2006, TPAG 334, ZDAT 1717, GOOL 557 (182 distinct), ADIO 1977, MIDI 64, INST 156, VCOL 6, RAWD 28, PBAK 7, SDIO 166, VIDO 27. Page types 0, 1, 3, 4, 5, as in Crash 2 |
-| Level index (`nsd.ts`, `test/levels.ts`) | every NSD is exactly 0x100 bytes longer than Crash 2's layout says. In the four looked at, the spawn records start at header +0x2DC, not +0x1DC. Probably the GOOL map has 128 slots instead of 64, which also fits entity types above 63 (73, 78, 84, 86). **Fix this first**: most of the other failures follow from it |
+| Level index (`nsd.ts`, `test/levels.ts`) | every NSD was 0x100 bytes longer than Crash 2's layout says. **Fixed 2026-12-26**, see "Level index" |
 | World geometry (`test/scenery.ts`), draw lists (`test/slst.ts`) | no problems. Eight levels have no WGEO at all: 05, 0D, 13, 17, 19, 1F, 21, 27 |
 | GOOL format (`test/goolformat.ts`, `gooldis.ts`) | the same shape and opcodes, plus new ones: **0x4F, 0x50, 0x51** (Crash 2 stops at 0x4E). CknOC in 0B holds something else among its code |
 | GOOL interpreter (`test/gool.ts`) | starts `WillC` on every level; 32 of 42 run without faults, the rest mostly stop at 0x4F. It still looks up Crash 2's tables at Crash 2's addresses, so the results mean little yet |
 | Object models (`test/objects.ts`) | many models are not found in the level or read wrongly (59060 problems): the frame format changed (compressed frames, **unverified**), and the matrix table is read at Crash 2's address |
 | Picture streams (`test/streams.ts`) | all 27 VIDO entries decode (181 frames), in 02 and 3C |
-| Entities (`test/entities.ts`) | the property lists read; only the types above 63 are reported |
+| Entities (`test/entities.ts`) | the property lists read; the types above 63 are fine since the level index fix. What is left is camera path items, see "Level index" |
 | Camera, spawning, collision, deaths, sound... | need the level index and the addresses first. Some of their tests say "no problems" only because nothing ran |
+
+## Level index (NSD), checked 2026-12-26 in the code and on all 42 levels (`test/levels.ts`: 0 problems)
+
+- nsf_open (80014BC8) keeps `0x814 + entries × 8 + (spawns - 1) × 0x18` bytes (Crash 2: 0x714); every file is that long.
+- The same as Crash 2 up to the header: 256 hash buckets, `0x400` chunk count, `0x404` entry count, `0x408` the level's
+  EID, `0x520` entry table. `0x40C`-`0x51F` is zero, except numbers at 0x420-0x51F in 0F, 20 and 28 (left from the
+  build; nothing found that reads them).
+- **Level header** (80061044): `+0x00` spawn count, `+0x08` level ID, `+0x0C` unknown, `+0x10` **GOOL map, 128 slots**
+  (gool_object_init refuses types from 0x80 up), `+0x210` 0x5A in every level (use not found), `+0x2DC` spawn records of
+  0x18 bytes: zone EID, path, word 2, x, y, z.
+- ldat_level_start takes record g_spawnIndex (80069104), which is 0 except in level 02: there the table 8005C5E8 (pairs of
+  bytes: level, record) picks it from the level Crash came back from. The engine's `levelStart` still uses Crash 2's
+  table and addresses (plan step 4).
+- **What the tests say now that levels start:** `death`, `levelchange`, `pause`, `sound`, `camera`, `leftovers` and `objects`
+  stop in `gamecamera.ts` placeOf: the camera paths of levels **0D, 19, 1F, 21 and 27** (all 624 of them) have no property
+  0x4B (the points) and no 0x131, which the other 2010 paths have. These levels have no WGEO either. How their camera works is
+  not known yet. Before the fix some of these tests "passed" because no level started. `spawns` runs out of memory at
+  level 05; cause not looked at.
 
 ## Crash 2 functions found in Crash 3's program: hints
 
 From `python tools/match_functions.py <Crash 2 exe> CRASH2_RE_NOTES.md extracted/SCUS_942.44`, which compares the kinds of
-instruction, not the meaning. **Only the three in "Named so far" are checked in Ghidra.** Most lie in the same order in both programs, which speaks for
+instruction, not the meaning. **Only those also in "Named so far" are checked in Ghidra.** Most lie in the same order in both programs, which speaks for
 them. Score 1.00 is the same sequence of operations; a much lower score means the function changed, so read it again
 before porting. When a runner-up came close, or the function is short, treat it as a guess.
 
@@ -125,6 +145,17 @@ before porting. When a runner-up came close, or the function is short, treat it 
 | 800112B8 | InitHeap(base, size) | first block at 80060A38, end at 80060A48, size - 4 at 80060A40 |
 | 80014B04 | nsd_find_entry(eid) | starts at the hash bucket `(eid >> 13) & 0x3FC` of the table that 80061038 points to, walks 8-byte records until +4 is the eid |
 | 80015110 | nsf_close(nsd) | calls the handler at +0x18 of each of the **22** (0x16) entry type records from `8005BC98`, then frees the pages (count at +0x28) and the NSD's blocks |
+| 80014B50 | nsd_find_entry_checked(eid) | the same, -10 past the end of the table |
+| 80014BC8 | nsf_open(state, level) | state 80061030: [1] level, [2] buckets, [3] entry table, [4] NSD + 0x408, [5] level header, [6] NSD; up to 21 pages of 64 KB |
+| 8001166C | main_loop(level) | game globals, nsf_open, preload, then the frame loop; reopens on 80060AC0 (next level; -2 reloads) |
+| 8002FBD0 | game_globals_init | once as main_loop starts |
+| 8002FA1C | level_preload_common_gool | GOOL map slots 0, 5, 0x1D, 0x22, 3, 4, 9, not in levels 0x28-0x2A and 0x3A-0x3C; ends by pointing 1F80005C at the opcode table |
+| 80021084 | ldat_level_start | LDAT handler slot 1 (+0xC) |
+| 800215E8 | camera_set_path(zone, path, progress, flags) | called by ldat_level_start and level_restore_checkpoint; not read itself |
+| 80030388 | level_restore_checkpoint(record) | main_loop calls it after a reload |
+| 8001A5C8 | gool_object_init(obj, type, subtype, ...) | type through the GOOL map |
+| 80038E28 | gool_interpret | fetches from the object's +0xC0, `jr a3` at 80038EA4 through the table pointer at 1F80005C, index `ins >> 24` |
+| 8005D120 | g_goolOpcodeTable | 0x52 handlers (opcodes 0x00-0x51). 8001D16C, 8001E78C and 8002FA1C point 1F80005C at it; 8001AB64 copies 8005D120-8005D268 to the scratchpad and points there |
 
 ## Expected differences from Crash 2 (from general knowledge of the game; all unverified)
 
@@ -139,7 +170,7 @@ before porting. When a runner-up came close, or the function is short, treat it 
 ## Plan (first milestones)
 
 1. **Set up**: done 2026-12-26.
-2. **Level index**: fix `nsd.ts` from `nsf_open`'s code, until `test/levels.ts` has no problems on all 42 levels.
+2. **Level index**: done 2026-12-26.
 3. **Name the program**: check the hint table in Ghidra, walk `main` and `main_loop`, the entry type handlers, the GOOL
    interpreter and its opcode table. Keep a "Named so far" table here as in the Crash 2 notes.
 4. **Move the addresses**: about 350 lines in `engine/src` name Crash 2 addresses, most in `gool/runtime.ts`, then `gool/physics.ts`,
@@ -162,8 +193,11 @@ line); it found 885 functions, 0x43BC1 bytes of code in them, and `gp` = 8006087
       -scriptPath tools\ghidra_scripts -preScript SetupPsxExe.java 80060878 800489F8
 
 - `ProgramStats.java 800489F8` (as `-postScript`) prints what the analysis found; Crash 2 gave 872 functions.
-- `FixGoolDispatch.java` makes the decompiler follow the GOOL interpreter's switch. Its addresses are Crash 2's: give
-  Crash 3's table, opcode count and `jr` address as arguments once they are found.
+- `FixGoolDispatch.java` makes the decompiler follow the GOOL interpreter's switch. It has Crash 3's addresses since
+  2026-12-26 and refuses to run on another game's program without arguments. Tested on a throwaway project: 82 handlers,
+  gool_interpret 3648 bytes, 79 cases shown. The decompiler still drops some blocks as unreachable: read those handlers as
+  machine code. Run in the real project 2026-12-26.
+- The GhidraMCP connection works on this project (checked 2026-12-26).
 - **In a session:** the GhidraMCP tools work on whichever program is open in Ghidra's CodeBrowser. Call `get_program_info`
   first: it must say `SCUS_942.44`, not one of the earlier games.
 - **From the command line**, while the project is closed in Ghidra (an open project is locked):

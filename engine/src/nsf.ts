@@ -11,7 +11,7 @@ export const NULL_EID = 0x6396347f;
  */
 export const TYPES: Record<number, string> = {
   1: "SVTX", 2: "TGEO", 3: "WGEO", 4: "SLST", 5: "TPAG", 6: "LDAT", 7: "ZDAT", 8: "CPAT", 9: "BINF", 10: "OPAT",
-  11: "GOOL", 12: "ADIO", 13: "MIDI", 14: "INST", 15: "VCOL", 16: "LINK", 17: "MDAT", 18: "IPAL", 19: "PBAK",
+  11: "GOOL", 12: "ADIO", 13: "MIDI", 14: "INST", 15: "VCOL", 16: "LINK", 17: "RAWD", 18: "IPAL", 19: "PBAK",
   20: "SDIO", 21: "VIDO",
 };
 

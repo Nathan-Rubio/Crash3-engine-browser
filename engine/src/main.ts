@@ -82,7 +82,7 @@ function levelHeader(nsd: Uint8Array, nsf: Nsf): HTMLElement[] {
     (missing.length ? ` (${missing.map((e) => name(e.eid)).join(" ")})` : "") +
     `, ${unreachable.length} not found through the hash buckets.`;
   const heading = document.createElement("h2");
-  heading.textContent = "Spawn records (header +0x1DC)";
+  heading.textContent = "Spawn records (header +0x2DC)";
   const list = document.createElement("table");
   const add = (tag: "th" | "td", cells: string[]) => {
     const row = list.insertRow();
