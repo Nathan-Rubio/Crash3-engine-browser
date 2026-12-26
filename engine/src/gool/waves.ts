@@ -13,6 +13,8 @@ import type { Ram } from "../ram.ts";
 import { entryEid } from "../nsf.ts";
 
 const BLOCK = 0x800676b0 | 0;
+/** The walls the jet ski meets (the second map), and its wake: the newest piece's offset, and 8 pieces of 64 bytes. */
+const WALLS = BLOCK + 0xb0, WAKE_AT = BLOCK + 0x138, WAKE = BLOCK + 0x140;
 const FRACTION = BLOCK + 0xa0, NOW = BLOCK + 0xa4, NEXT = BLOCK + 0xa8, SIZES = BLOCK + 0xac, FRAMES = BLOCK + 0xb8;
 /** g[164]: the water's level under Crash, x.8, zero or below. */
 const LEVEL = 0x80069188 | 0;
@@ -74,6 +76,17 @@ export class Waves {
     return Math.imul(height, (ram.u8at(ram.r32(SIZES) + ((row << 8) | (x & 0xff))) & 0x1f) << 4);
   }
 
+  /** The height of the waves (x.8) at a place, and how much it rises over one square in x and in z (80045118, 8005D898). */
+  private at(px: number, pz: number): [height: number, dx: number, dz: number] {
+    const fx = (px >> 8) & 0x3ff, fz = (pz >> 8) & 0x3ff, x = px >> 18, z = pz >> 18;
+    if (fx + fz - 0x400 < 0) {
+      const s0 = this.point(x, z), dx = (this.point(x + 1, z) - s0) | 0, dz = (this.point(x, z + 1) - s0) | 0;
+      return [((Math.imul(dx, fx) >> 10) + s0 + (Math.imul(dz, fz) >> 10)) | 0, dx, dz];
+    }
+    const s0 = this.point(x + 1, z + 1), dx = (s0 - this.point(x, z + 1)) | 0, dz = (s0 - this.point(x + 1, z)) | 0;
+    return [((Math.imul(-dx, 0x400 - fx) >> 10) + s0 + (Math.imul(-dz, 0x400 - fz) >> 10)) | 0, dx, dz];
+  }
+
   /**
    * waves_height_at (800450D4): the height of the waves (x.8) at the position at `pos`; with `slope`, also writes the
    * unit vector (x.12) that stands on the water there. Each square of the grid is two triangles.
@@ -81,22 +94,7 @@ export class Waves {
   heightAt(slope: number, pos: number, sqrt: (v: number) => number): number {
     const ram = this.ram;
     if (!this.present || !ram.r32(SIZES) || !ram.r32(NOW)) return 0; // the game would read from address 0
-    const px = ram.r32(pos) >> 8, pz = ram.r32(pos + 8) >> 8;
-    const fx = px & 0x3ff, fz = pz & 0x3ff, x = px >> 10, z = pz >> 10;
-    let height: number, dx: number, dz: number;
-    const near = fx + fz - 0x400 < 0;
-    const s0 = near ? this.point(x, z) : this.point(x + 1, z + 1);
-    const s1 = near ? this.point(x + 1, z) : this.point(x, z + 1);
-    const s2 = near ? this.point(x, z + 1) : this.point(x + 1, z);
-    if (near) {
-      dx = (s1 - s0) | 0;
-      dz = (s2 - s0) | 0;
-      height = ((Math.imul(dx, fx) >> 10) + s0 + (Math.imul(dz, fz) >> 10)) | 0;
-    } else {
-      height = ((Math.imul(s1 - s0, 0x400 - fx) >> 10) + s0 + (Math.imul(s2 - s0, 0x400 - fz) >> 10)) | 0;
-      dx = (s0 - s1) | 0;
-      dz = (s0 - s2) | 0;
-    }
+    const [height, dx, dz] = this.at(ram.r32(pos), ram.r32(pos + 8));
     if (slope) {
       const nx = -dx >> 5, nz = -dz >> 5;
       const len = sqrt((Math.imul(nx, nx) + 0x1000000 + Math.imul(nz, nz)) >>> 0);
@@ -106,4 +104,126 @@ export class Waves {
     }
     return height;
   }
+
+  /**
+   * The first part of 80044CA0: moves the jet ski by `step`, and keeps it out of the shores. The map (Wat4R...) has a
+   * byte for every 1024 x 1024 units: bits 7, 5, 3 and 1 are walls on the low z, low x, high z and high x side, which
+   * stop it 1 unit outside; 6, 4, 2 and 0 cut off a corner, and throw it back at 30 times how far it was put back.
+   */
+  move(obj: number, step: readonly number[]): void {
+    const ram = this.ram, map = ram.r32(WALLS), SIZE = 0x40000;
+    const x0 = ram.r32(obj + 0x60), z0 = ram.r32(obj + 0x68);
+    let x = (x0 + step[0]) | 0, z = (z0 + step[2]) | 0;
+    // (the game goes round until nothing is in the way; the limit is ours)
+    for (let round = 0; map && round < 64; round++) {
+      const row = (z >> 18) & 0xff;
+      const kind = ram.u8at(map + (row === 0xff ? 0 : row << 8) + ((x >> 18) & 0xff));
+      if (!kind) break;
+      const left = x & -SIZE, low = z & -SIZE, right = left + SIZE, high = low + SIZE;
+      // over a wall: on one side before the step, on the other after it
+      const over = (before: number, after: number) => (before ^ after) < 0 && after >= 0;
+      const under = (before: number, after: number) => (before ^ after) < 0 && after < 0;
+      const corner = (dx: number, dz: number): boolean => {
+        const along = (px: number, pz: number) => ((dx < 0 ? px - left : right - px) + (dz < 0 ? pz - low : high - pz) - SIZE) | 0;
+        const now = along(x, z);
+        if (!over(along(x0, z0), now)) return false;
+        const back = (now >> 1) + 256;
+        x += dx * back;
+        z += dz * back;
+        return true;
+      };
+      let thrown = false;
+      if (kind & 0x80 && over(z0 - low, z - low)) {
+        z = low - 256;
+        ram.w32(obj + 0x8c, 0);
+      } else if (kind & 0x40 && corner(-1, -1)) thrown = true;
+      else if (kind & 0x20 && over(x0 - left, x - left)) {
+        x = left - 256;
+        ram.w32(obj + 0x84, 0);
+      } else if (kind & 0x10 && corner(-1, 1)) thrown = true;
+      else if (kind & 8 && under(z0 - high, z - high)) {
+        z = high + 256;
+        ram.w32(obj + 0x8c, 0);
+      } else if (kind & 4 && corner(1, 1)) thrown = true;
+      else if (kind & 2 && under(x0 - right, x - right)) {
+        x = right + 256;
+        ram.w32(obj + 0x84, 0);
+      } else if (kind & 1 && corner(1, -1)) thrown = true;
+      else break;
+      if (thrown) {
+        ram.w32(obj + 0x84, Math.imul(30, x - x0));
+        ram.w32(obj + 0x8c, Math.imul(30, z - z0));
+      }
+    }
+    ram.w32(obj + 0x60, x);
+    ram.w32(obj + 0x64, ram.r32(obj + 0x64) + step[1]);
+    ram.w32(obj + 0x68, z);
+  }
+
+  /**
+   * 8005D968: a new piece of the jet ski's wake, and the 8 there are drift apart. A piece is four points across, each
+   * with x, z and its drift in x and z: the inner and outer edge on one side, then the inner and outer on the other.
+   */
+  addWake(sin: (a: number) => number, cos: (a: number) => number): void {
+    const ram = this.ram, crash = ram.r32(this.player);
+    if (!this.present || !crash) return;
+    const [x, y, z] = [0x60, 0x64, 0x68].map((o) => ram.r32(crash + o));
+    const c = cos(ram.r32(crash + 0x70)), s = sin(ram.r32(crash + 0x70));
+    const last = ram.r32(WAKE_AT), at = (last + 64) & 0x1ff;
+    ram.w32(WAKE_AT, at);
+    const p = WAKE + at;
+    const w = (i: number, v: number) => ram.w32(p + 4 * i, v);
+    const r = (i: number) => ram.r32(p + 4 * i);
+    const part = (k: number, v: number) => Math.imul(k, v) >> 12;
+    const speed = Math.imul(ram.r32(crash + 0x104), 0x88) >> 13;
+    const [vs, vc] = [part(speed, s), part(speed, c)];
+    for (const i of [0, 4]) {
+      w(i, part(-0x315c, c) + part(0xd3e1, s) + x);
+      w(i + 1, part(0x315c, s) + part(0xd3e1, c) + z);
+      w(i + 8, part(0x315c, c) + part(0xd3e1, s) + x);
+      w(i + 9, part(-0x315c, s) + part(0xd3e1, c) + z);
+    }
+    w(2, -vc >> 5);
+    w(3, -(-vs >> 5));
+    w(6, -vc);
+    w(7, vs);
+    w(10, -(-vc >> 5));
+    w(11, -vs >> 5);
+    w(14, vc);
+    w(15, -vs);
+    const above = (y - this.at(r(0), r(1))[0]) >> 8;
+    if (above <= 100 && above >= -500) {
+      // on the water: more on the side it leans to
+      const lean = (ram.r32(crash + 0x74) << 20) >> 18;
+      for (const i of [2, 3, 6, 7]) w(i, part(r(i), 4096 + lean));
+      for (const i of [10, 11, 14, 15]) w(i, part(r(i), 4096 - lean));
+    } else {
+      // in the air: half of the piece before
+      for (const i of [2, 3, 6, 7, 10, 11, 14, 15]) {
+        const half = ram.r32(WAKE + last + 4 * i) >> 1;
+        w(i, half === -1 ? 0 : half);
+      }
+    }
+    for (let q = WAKE; q < WAKE + 0x200; q += 16) for (const o of [0, 4]) ram.w32(q + o, ram.r32(q + o) + ram.r32(q + o + 8));
+  }
+
+  /** The wake for 8005D370 to draw, the newest piece first: its four points on the waves, and how strong each side is. */
+  wake(): WakePiece[] {
+    const ram = this.ram;
+    return Array.from({ length: 8 }, (_, i) => {
+      const p = WAKE + ((ram.r32(WAKE_AT) - 64 * i) & 0x1ff);
+      const strength = (o: number) => {
+        const a = Math.abs(ram.r32(p + o)), b = Math.abs(ram.r32(p + o + 4));
+        return Math.min(4096, (Math.max(a, b) + (Math.min(a, b) >> 2)) >> 2);
+      };
+      const points = [0, 16, 32, 48].map((o) => {
+        const x = ram.r32(p + o), z = ram.r32(p + o + 4);
+        return [x / 256, this.at(x, z)[0] / 256, z / 256] as [number, number, number];
+      });
+      return { points, strength: [strength(24), strength(56)] };
+    });
+  }
 }
+
+/** One piece across the jet ski's wake: `points` on one side from the inside out, then on the other. */
+export interface WakePiece { points: [number, number, number][]; strength: number[] }

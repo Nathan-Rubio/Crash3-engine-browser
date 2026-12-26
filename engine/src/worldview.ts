@@ -1083,7 +1083,9 @@ export class WorldView {
     const ram = this.player?.runtime.ram;
     if (!this.surface || !ram || !(ram.r32(G.updateMask) & 0x20000001)) return null;
     const { right, up } = this.axes();
-    const draws = this.surface.draws(ram.r32(0x80067a28 | 0), ram.r32(G.gameTimer) >>> 0, this.position, right, up, this.distance());
+    const crash = ram.r32(G.player);
+    const wake = crash && ram.r32(crash + 0x100) >>> 28 === 10 ? this.player!.runtime.waves.wake() : null;
+    const draws = this.surface.draws(ram.r32(0x80067a28 | 0), ram.r32(G.gameTimer) >>> 0, this.position, right, up, this.distance(), wake);
     return draws.length ? draws : null;
   }
 

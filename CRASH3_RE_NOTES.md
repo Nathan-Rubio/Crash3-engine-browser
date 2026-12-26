@@ -292,9 +292,21 @@ draws in one of four orders by the camera's yaw, ours makes every cell and uses 
 - **Ground**, 800435DC, flag 0x10000000: 05 13 17 1F. Cells of 4096, from a map of 64 x 64 that repeats (item 1 of Ter4R, Ter1R, Ter2R,
   Ter3R): byte 3 the height / 32, the rest the colour. Item 0: textures for 8 x 8 cells, four times over, one for each drawing order.
   From 16384 to 20480 quarters it fades: the picture behind is darkened, then the cell added.
-- **Not ported: the jet ski**: its movement on the waves (80044CA0, state 10, from gool_object_physics) and its wake (written by
-  8005D968, drawn by 8005D370). Step 8.
+- **Wake** of the jet ski, 8005D370: 7 strips a side between the 8 pieces 8005D968 leaves (block +0x138 the newest's offset, +0x140 the
+  pieces, 64 bytes each). Textures: item 2 of the third entry, 8 in turn.
 - `test/surface.ts`: draws all ten levels from 144 places each, and compares the sea's heights with `waves.ts` (within 8 units).
+
+## The jet ski and the stick (2026-12-26, `waves.ts`, `physics.ts`)
+
+- Player state 10 (obj+0x100 >> 28), script WildC, state 57 and on. gool_object_physics (8001F250) moves it with 80044CA0 instead of
+  the world's collision. The level's second entry (Wat4R, 7, A, D) has a byte for every 1024 x 1024 units: bits 7 5 3 1 are walls, 6 4 2 0
+  cut corners that throw it back.
+- 8001F514-8001F738: coming down fast it dives (+0x17C speed, +0x178 depth) and is pushed up again; else it follows the wave.
+- The script gets the water's height and slope through obj+0x134. obj+0x13C is a higher floor for one frame.
+- **g[161], g[162] (8006917C, 80069180) are the stick's x and y**, set by 800158E0; the D-pad gives them from the last two bytes of its
+  table 8005BF00 (up to +127, -128). Without them the jet ski did not steer. The second pad's: 80069198, 8006919C.
+- `test/waves.ts` runs the game's own code for the step, the wake and the landing against ours: 4,000 of each in every sea level, no
+  differences. The drawing of the wake was only looked at.
 
 ## Object models (2026-12-26, `objmodel.ts`, `objmesh.ts`, `gool/water.ts`)
 

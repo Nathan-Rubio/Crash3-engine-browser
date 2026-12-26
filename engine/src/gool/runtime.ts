@@ -1873,7 +1873,12 @@ export class GoolRuntime {
   vectorAngles(obj: number, w: number): void {
     const ram = this.ram;
     const out = this.refC(obj, w >>> 12);
-    const v = this.refC(obj, w);
+    this.anglesOf(this.refC(obj, w), out);
+  }
+
+  /** The pitch and yaw of the vector at `v`, to `out`; the roll is 0. */
+  anglesOf(v: number, out: number): void {
+    const ram = this.ram;
     const x = ram.r32(v), z = ram.r32(v + 8);
     const ax = Math.abs(x) >> 8, az = Math.abs(z) >> 8;
     ram.w32(out + 4, this.atan2(x, z));

@@ -4,10 +4,12 @@
 //   steps from one to the next; a map of 256 x 255 cells (Wat3R, Wat6R, Wat9R, WatCR) says how high the waves are
 //   (bits 0-4), and in bits 5-7 whether the cell is water, none, or half of it;
 // - the lines of buoys on it (FUN_800452A0), not in 0E and 1C;
+// - the wake of the jet ski (FUN_8005D370);
 // - the ground under the flying levels (FUN_800435DC, flag 0x10000000: 05 13 17 1F), 48 x 48 cells of 4096 units from a
 //   map of 64 x 64 heights and colours that repeats (entries Ter1R-Ter4R).
 // The game draws only the cells in front of the camera (tables 8005D2E8 and 8005D31C) in one of four orders by its
 // yaw; here every cell is made, and the depth buffer sorts them.
+import type { WakePiece } from "./gool/waves.ts";
 import { entryName, type Nsf } from "./nsf.ts";
 
 /** Bytes to a corner: x y z (floats, world units), r g b a, then u, v, CLUT word, texture page word (16 bits each). */
@@ -84,6 +86,28 @@ const CEILING = -4800; // 8006774C in levels 0E and 1C
 
 const SEA_CELL = 1024, GROUND_CELL = 4096, CELLS = 48;
 
+/**
+ * FUN_8005D370: the wake, 7 strips on each side of the jet ski between its 8 pieces. The colour is the piece's strength
+ * at the outer edge, less for the older ones, and black at the inner one; 8 textures take turns.
+ */
+function wakeDraws(pieces: WakePiece[], sheet: SpriteSheet, timer: number): SurfaceDraw[] {
+  const meshes = new Map<number, Mesh>();
+  for (let i = 0; i < 7; i++) {
+    for (const side of [0, 1]) {
+      const frame = sheet.frames[(i - timer + 4 * side) & 7];
+      const mode = (frame.page >> 5) & 3;
+      let mesh = meshes.get(mode);
+      if (!mesh) meshes.set(mode, (mesh = new Mesh()));
+      const [near, far] = [pieces[i], pieces[i + 1]];
+      const corners = [near.points[2 * side], near.points[2 * side + 1], far.points[2 * side], far.points[2 * side + 1]];
+      const shade = (strength: number) => mix(0, 128, Math.max(0, strength));
+      const greys = [0, shade(near.strength[side] - 512 * i), 0, shade(far.strength[side] - 512 * (i + 1))];
+      for (const k of QUAD) mesh.corner(corners[k], greys[k], greys[k], greys[k], frame.uv[k], frame.clut, frame.page);
+    }
+  }
+  return [...meshes].map(([pass, m]) => ({ pass: pass as 0 | 1 | 2 | 3, tpag: sheet.tpag, data: m.data, nearer: 0 }));
+}
+
 /** The level's sea or ground, made anew for every frame; null in a level that has neither. */
 export class Surface {
   private ground: { sheet: SpriteSheet; map: Int32Array } | null = null;
@@ -94,6 +118,7 @@ export class Surface {
     map: Uint8Array | null;
     /** Rows of (column, kind) pairs, and the frames of the buoys. */
     buoys: { rows: DataView; sheet: SpriteSheet } | null;
+    wake: SpriteSheet | null;
     level: number;
   } | null = null;
 
@@ -109,20 +134,24 @@ export class Surface {
       if (own?.[0] && own[1]) {
         const [map, more] = own as Uint8Array[][];
         const rows = new DataView(more[0].buffer, more[0].byteOffset, more[0].byteLength);
-        s.sea = { frames, sheet: spriteSheet(more[3]), map: map[0], buoys: { rows, sheet: spriteSheet(more[1]) }, level: 0 };
-      } else if (second[14]) s.sea = { frames, sheet: spriteSheet(second[14]), map: null, buoys: null, level: CEILING };
+        s.sea = { frames, sheet: spriteSheet(more[3]), map: map[0], buoys: { rows, sheet: spriteSheet(more[1]) }, wake: spriteSheet(more[2]), level: 0 };
+      } else if (second[14]) s.sea = { frames, sheet: spriteSheet(second[14]), map: null, buoys: null, wake: null, level: CEILING };
     }
     return s.ground || s.sea ? s : null;
   }
 
   /**
    * This frame's draws, in order, for the zone flags (80067A28) and g_gameTimer. `eye`: the camera; `right` and `up`: its
-   * axes, for the buoys, which face the screen; `h`: the projection distance.
+   * axes, for the buoys, which face the screen; `h`: the projection distance; `wake`: Waves.wake, when Crash is on the
+   * jet ski.
    */
-  draws(flags: number, timer: number, eye: number[], right: number[], up: number[], h: number): SurfaceDraw[] {
+  draws(flags: number, timer: number, eye: number[], right: number[], up: number[], h: number, wake: WakePiece[] | null = null): SurfaceDraw[] {
     const at = eye.map(Math.floor);
     const out: SurfaceDraw[] = [];
-    if (flags & 0x1000000 && this.sea) out.push(...this.seaDraws(timer, at, right, up, h));
+    if (flags & 0x1000000 && this.sea) {
+      out.push(...this.seaDraws(timer, at, right, up, h));
+      if (wake && this.sea.wake) out.push(...wakeDraws(wake, this.sea.wake, timer));
+    }
     if (flags & 0x10000000 && this.ground) out.push(...this.groundDraws(at));
     return out;
   }

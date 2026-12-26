@@ -13,6 +13,8 @@ export const P = {
   gameMode: 0x80068f3c | 0, // g_gameMode: 0x100 while playing
   padCount: 0x80065bc8 | 0, // pads read by 800158E0
   pads: 0x80065bcc | 0, // 0x50 bytes each (Crash 3): +0 status (0 = connected), +1 type, +2 raw buttons (u16, active low)
+  /** The stick's x and y (-128 to 127, right and up positive) for the scripts, g[161] and g[162]; the second pad's. */
+  stick: [0x8006917c | 0, 0x80069198 | 0],
   padDirTable: 0x8005bf00 | 0, // 16 bytes per D-pad combination (Crash 3): direction, angle, magnitude, stick x and y (s8)
   steerYaw: 0x80065da4 | 0, // the camera path's yaw (camera_setup_matrices 800180C4): pad angles are relative to it
   cameraRoll: 0x80065d04 | 0,
@@ -120,6 +122,7 @@ export class ObjectPhysics {
       if (r(PAD.held) & 0x1000) w(PAD.held, r(PAD.held) & ~0x4000);
       if (r(PAD.held) & 0x8000) w(PAD.held, r(PAD.held) & ~0x2000);
       const dpad = (r(PAD.held) & 0xf000) >>> 12;
+      let x = 0, y = 0;
       if (dpad === 0) {
         // the stick's direction sets the D-pad bits
         const bits = [0x1000, 0x3000, 0x2000, 0x6000, 0x4000, 0xc000, 0x8000, 0x9000][r(PAD.dir)];
@@ -129,6 +132,13 @@ export class ObjectPhysics {
         w(PAD.dir, ram.r32(t));
         w(PAD.angle, ram.r32(t + 4));
         w(PAD.magnitude, ram.r32(t + 8));
+        // the scripts of the vehicles steer by the stick's place, which the D-pad stands in for
+        x = (ram.u8at(t + 12) << 24) >> 24;
+        y = (ram.u8at(t + 13) << 24) >> 24;
+      }
+      if (i < 2) {
+        ram.w32(P.stick[i], x);
+        ram.w32(P.stick[i] + 4, y);
       }
       if (i === 0) {
         ram.w32(P.pad0Magnitude, r(PAD.magnitude));
@@ -209,6 +219,75 @@ export class ObjectPhysics {
     this.rt.ram.w16(a + 2, v >> 16);
   }
 
+  // ---- the jet ski (player state 10) in gool_object_physics ----
+
+  /** 8001F250: moves it over the water, with the height and slope of the waves there to its script's variables. */
+  private ride(obj: number, step: readonly number[]): void {
+    const rt = this.rt, ram = rt.ram;
+    const own = ram.r32(obj + 0x134), out = rt.scratch(3);
+    rt.waves.move(obj, step);
+    const height = rt.waves.heightAt(out, obj + 0x60, (v) => rt.sqrt(v));
+    rt.waves.addWake((a) => rt.sin(a), (a) => rt.cos(a));
+    if (own) rt.anglesOf(out, ram.r32(own + 0x10));
+    rt.releaseScratch(3);
+    // +0x13C: a higher floor than the water, for this frame
+    ram.w32(obj + 0xfc, Math.max(height, ram.r32(obj + 0x13c)));
+    ram.w32(obj + 0x13c, 0x80000000 | 0);
+    if (own) ram.w32(own, ram.r32(obj + 0xfc));
+  }
+
+  /**
+   * 8001F514-8001F738: the jet ski at or under the water. Coming down fast, it dives (speed +0x17C, depth +0x178) and is
+   * pushed up again until it leaves the water; the nose's angle makes the dive deeper. Else it goes with the wave:
+   * then the rest is as for any object on its floor (false).
+   */
+  private plunge(obj: number, frameCount: number): boolean {
+    const ram = this.rt.ram;
+    const r = (o: number) => ram.r32(obj + o);
+    const w = (o: number, v: number) => ram.w32(obj + o, v);
+    const dt = this.dt();
+    const fast = Math.trunc((dt * 125 * 4096) / 34);
+    if (r(0x17c) >= 0 && r(0x88) < -fast && (r(0xdc) - r(0x110)) >>> 0 >= 2) {
+      const pitch = Math.max(-45, Math.min(113, Math.trunc(((r(0x6c) << 20) >> 20) / 4)));
+      w(0x114, r(0x88));
+      w(0x17c, Math.imul(r(0x88), Math.abs(pitch) + 128) >> 8);
+      w(0x178, 0);
+    } else {
+      const under = (r(0xfc) - r(0x64)) | 0;
+      if (under < Math.trunc(fast / 30)) {
+        const rise = Math.imul(under, Math.trunc(Math.imul(r(0x104), 44) / 0x1f4000));
+        w(0x17c, 0);
+        w(0x88, this.perTick(Math.imul(rise, 34), dt));
+        return false;
+      }
+    }
+    w(0xa8, r(0xa8) | 1);
+    w(0x17c, r(0x17c) + 0x1d292);
+    w(0x110, frameCount);
+    const step = Math.trunc(r(0x17c) / 30);
+    w(0x178, Math.min(0, r(0x178) + step));
+    w(0x64, Math.max(r(0x64), r(0xfc) + r(0x178)));
+    if (r(0x17c) > 0) w(0x88, this.perTick(Math.imul(step, 748), dt));
+    return true;
+  }
+  /** 8001F504-8001F808: an object at or under its floor (+0xFC). Public for test/waves.ts. */
+  land(obj: number, frameCount: number): void {
+    const ram = this.rt.ram;
+    if (ram.r32(obj + 0x100) >>> 28 === 10 && this.plunge(obj, frameCount)) return;
+    ram.w32(obj + 0x64, ram.r32(obj + 0xfc));
+    ram.w32(obj + 0xa8, ram.r32(obj + 0xa8) | 1);
+    ram.w32(obj + 0x110, frameCount);
+    const speed = ram.r32(obj + 0x88);
+    if (speed < 0) {
+      ram.w32(obj + 0x114, speed);
+      ram.w32(obj + 0x88, 0);
+    }
+  }
+  /** An unsigned division by the frame's time (the game stops at 0). */
+  private perTick(v: number, dt: number): number {
+    return dt ? Math.trunc((v >>> 0) / dt) | 0 : 0;
+  }
+
   // ---- gool_object_physics (8001D63C) ----
 
   /** `prev` = position and rotation before this frame's code (6 words, saved by gool_object_update for +0xAC & 0x10). */
@@ -270,12 +349,11 @@ export class ObjectPhysics {
         w(0x68, r(0x68) + step[2]);
       } else {
         w(0x11c, 0xff);
-        // (in state 10 Crash 3 moves the object over the waves instead, 80044CA0: the jet ski, not ported yet)
-        if (r(0x100) >>> 28 === 10) rt.count("physics: state 10 on the waves (80044CA0)");
+        if (r(0x100) >>> 28 === 10) this.ride(obj, step);
         // FUN_8002CAB8 points the wall map at the scratchpad and gool_scratchpad_setup puts GOOL's values back
         // afterwards; the port keeps its wall map outside RAM, so neither is needed
-        this.collision.collide(obj, step);
-        if (entryFlags & 0x2000000 && !(r(0xa8) & 1) && entryFlags & 1) w(0xa8, r(0xa8) | 0x2000000);
+        else this.collision.collide(obj, step);
+        if (r(0x100) >>> 28 !== 10 && entryFlags & 0x2000000 && !(r(0xa8) & 1) && entryFlags & 1) w(0xa8, r(0xa8) | 0x2000000);
       }
       if (r(0xac) & 0x8000) {
         // the floor under the object from its path, followed by position (entity_path_eval 8001F054)
@@ -290,15 +368,7 @@ export class ObjectPhysics {
         }
       }
       if (r(0xac) & 0x1000) for (const o of [0x84, 0x88, 0x8c]) w(o, clampAbs(r(o), r(0x98)));
-      if (r(0xac) & 0x4000 && r(0x64) <= r(0xfc)) {
-        w(0x64, r(0xfc));
-        w(0xa8, r(0xa8) | 1);
-        w(0x110, frameCount);
-        if (r(0x88) < 0) {
-          w(0x114, r(0x88));
-          w(0x88, 0);
-        }
-      }
+      if (r(0xac) & 0x4000 && r(0x64) <= r(0xfc)) this.land(obj, frameCount);
     }
     // a platform carries the object standing on it (+0x58), turning it with it
     if (r(0xac) & 0x200000 && rider && entryFlags & 0x4000) {
