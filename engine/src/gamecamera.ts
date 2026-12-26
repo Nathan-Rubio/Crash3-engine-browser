@@ -152,8 +152,6 @@ export interface CameraPlayerSink {
   object(at: number): { position: number[]; rotation: number[] };
   /** Whether g[104] (800690A0) keeps a level's opening from being skipped. */
   skipLocked?(): boolean;
-  /** Message 0xB00: camera_update and camera_setup_matrices at once, in the middle of the objects. */
-  refresh?(): void;
   /** FUN_80034238: the level's music may start (state 0 → 1). */
   musicStart?(): void;
 }
@@ -1347,12 +1345,8 @@ export class GameCamera {
     if (z && (ahead < z[0] << 8 || z[1] << 8 < ahead)) this.post(0, [z[2] << 8]);
   }
 
-  /** FUN_80025FDC: queue a camera message (at most 8 a frame); GOOL sends them with opcode 0x48. */
+  /** camera_message_post (Crash 3 80027D6C): queue a camera message (at most 8 a frame); GOOL sends them with opcode 0x48. Kind 0xB00 is Player.cameraNow. */
   post(kind: number, args: number[]): void {
-    if (kind === 0xb00) {
-      if (this.gameMode < 0x101) this.player?.refresh?.();
-      return;
-    }
     if (this.requests.length < 8) this.requests.push([kind, ...args]);
   }
 

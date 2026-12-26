@@ -32,7 +32,6 @@ const S = {
   list: 0x80069228 | 0, // pointers to the entries, in the order they were added
   buffer: 0x80069348 | 0, // the entries themselves (0x900 bytes)
   player: 0x80060a90 | 0,
-  pathFlags: 0x80067a28 | 0,
 };
 /** Crash 3 (solid_register 8002D0E8): 72 entries, and 0x240 words of them. */
 const MAX = 0x48, WORDS = 0x240;
@@ -113,7 +112,8 @@ export class SolidObjects {
     let frame = 0;
     let kind = 0;
     let rec = 0;
-    if (part >= 0) {
+    const anim = r(0xe8);
+    if (part >= 0 && anim && ram.u8at(anim) === 1) {
       frame = ram.r32(r(8) + 0x20);
       if (ram.r32(frame + 0x14) >>> 0 <= part) return 0;
       rec = frame + 0x1c + part * 0x28;
@@ -175,12 +175,14 @@ export class SolidObjects {
       else if (yaw < 0xa00) box = [p[0] + x0, p[1] + y0, p[2] - z1, p[0] + x1, p[1] + y1, p[2] - z0];
       else box = [p[0] - z1, p[1] + y0, p[2] + x0, p[0] - z0, p[1] + y1, p[2] + x1];
     } else box = [p[0] + x0, p[1] + y0, p[2] + z0, p[0] + x1, p[1] + y1, p[2] + z1];
-    // camera paths with 0x200 widen the boxes while the player has +0x100 & 0x20000000
-    if (ram.r32(S.pathFlags) & 0x200 && ram.r32(ram.r32(S.player) + 0x100) & 0x20000000) {
-      box[0] -= 41000;
-      box[2] -= 41000;
-      box[3] += 41000;
-      box[5] += 41000;
+    // (Crash 3) the boxes are wider for a player in states 9, 11 and 14
+    const state = ram.r32(ram.r32(S.player) + 0x100) >>> 28;
+    const wider = state === 9 || state === 0xb ? 30000 : state === 0xe ? 100000 : 0;
+    if (wider) {
+      box[0] -= wider;
+      box[2] -= wider;
+      box[3] += wider;
+      box[5] += wider;
     }
     put(8, box);
     return e;
@@ -211,6 +213,24 @@ export class SolidObjects {
     if (ia !== 0 && boxesOverlap(shrink(aBox, ia), bBox)) ram.w32(a + 0xa8, ram.r32(a + 0xa8) | 0x1000);
     const ib = ram.r32(b + 0x128);
     if (ib !== 0 && boxesOverlap(shrink(bBox, ib), aBox)) ram.w32(b + 0xa8, ram.r32(b + 0xa8) | 0x1000);
+  }
+
+  /** Crash 3 8002B838: every solid whose box (+8) meets the object's own makes a contact with it (riding states 10 and 14). */
+  touchAll(obj: number): void {
+    const ram = this.rt.ram;
+    const data = ram.r32(obj + 8);
+    const at = (o: number) => ram.r32(obj + 0x60 + o), d = (o: number) => ram.r32(data + o);
+    const own = [at(0) + d(0x30), at(4), at(8) + d(0x38), at(0) + d(0x3c), at(4) + d(0x40), at(8) + d(0x44)];
+    for (let i = 0; i < this.count; i++) {
+      const e = this.entry(i), box = this.box8(e);
+      if (boxesOverlap(own, box)) this.contact(obj, own, ram.r32(e + 4), (ram.r32(e) & 7) === 0 ? box : null);
+    }
+  }
+
+  /** vec_distance_xz (Crash 3 80031CF0). */
+  distanceXZ(p: number[], q: number[]): number {
+    const dx = (p[0] - q[0]) >> 8, dz = (p[2] - q[2]) >> 8;
+    return this.rt.sqrt((Math.imul(dx, dx) + Math.imul(dz, dz)) >>> 0) << 8;
   }
 
   /** vec_distance_approx (80030FEC). */
@@ -254,11 +274,11 @@ export class SolidObjects {
 
   /**
    * FUN_8003EAD4 on a kind 1 entry: the 8 corners of its local box (+8) turned by the object's matrix (data +0, 3x3
-   * shorts, through the GTE's MVMVA at 1/16 scale, each result held to 16 bits) and moved to its position (+0x20).
+   * shorts, through the GTE's MVMVA with `shift` bits less, which Crash 3 8003F520 takes as an argument, each result held to 16 bits) and moved to its position (+0x20).
    * Corner order as the game builds them: (x0 y0 z0) (x0 y1 z0) (x1 y1 z0) (x1 y0 z0) (x0 y0 z1) (x0 y1 z1) (x1 y1 z1)
    * (x1 y0 z1).
    */
-  turnedCorners(e: number): number[][] {
+  turnedCorners(e: number, shift = 7): number[][] {
     const ram = this.rt.ram;
     const b = this.box8(e);
     const pos = [0, 1, 2].map((i) => ram.r32(e + 0x20 + 4 * i));
@@ -270,11 +290,11 @@ export class SolidObjects {
     ];
     const s16 = (v: number) => (v << 16) >> 16;
     return local.map((c) => {
-      const v = [s16(c[0] >> 4), s16(c[1] >> 4), s16(c[2] >> 4)];
+      const v = [s16(c[0] >> shift), s16(c[1] >> shift), s16(c[2] >> shift)];
       return [0, 1, 2].map((i) => {
         const mac = Math.floor((m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2]) / 4096);
         const ir = Math.max(-0x8000, Math.min(0x7fff, mac));
-        return ((ir << 4) + pos[i]) | 0;
+        return ((ir << shift) + pos[i]) | 0;
       });
     });
   }

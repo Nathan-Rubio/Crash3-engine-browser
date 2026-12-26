@@ -18,6 +18,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { entryName, loadNsf } from "../src/nsf.ts";
 import { G, GoolRuntime } from "../src/gool/runtime.ts";
+import { SPAWNS, SPAWN_SIZE } from "../src/nsd.ts";
 import { cameraAtCrash, knownFault } from "./known.ts";
 
 const [dir, ...wanted] = process.argv.slice(2);
@@ -37,6 +38,7 @@ walk(dir);
 files.sort();
 
 const FRAMES = 600;
+const ARRIVAL = 200;
 let problems = 0;
 const bad = (what: string) => {
   problems++;
@@ -49,7 +51,7 @@ for (const f of files) {
   const nsf = loadNsf(new Uint8Array(readFileSync(f)));
   const rt = new GoolRuntime(nsf, new Uint8Array(readFileSync(f.replace(/NSF$/i, "NSD"))), exe);
   const ram = rt.ram;
-  rt.levelStart();
+  const { index } = rt.levelStart();
   const zones = [...nsf.entries.values()].filter((e) => e.type === 7).map((e) => e.eid);
   const entities = (z: number) => ram.r32(ram.r32(z + 0x10) + 0x18c);
   let player = 0, start = 0;
@@ -69,6 +71,8 @@ for (const f of files) {
     continue;
   }
   const name = entryName(rt.entryOf(player));
+  // (the camera starts in the spawn record's zone, which need not be the one that holds his entity)
+  start = rt.zone(ram.r32(ram.r32(G.levelHeader) + SPAWNS + SPAWN_SIZE * index) >>> 0) || start;
   rt.enterZone(start);
   // the start zone and its neighbours (header +0x194), as the game's spawn queue (8001A23C) draws from them
   const near = [start];
@@ -84,14 +88,15 @@ for (const f of files) {
   const p0 = pos();
   let landed = 0, blocked = 0, maxDist = 0;
   const seen = new Set<number>();
-  for (let i = 0; i < FRAMES && ram.r32(G.player) === player && ram.r32(player + 4) === 3; i++) {
-    const dirBits = [0x1000, 0x2000, 0x4000, 0x8000][Math.floor(i / 150)];
-    rt.physics.setPad(dirBits | (i % 40 < 8 ? 0x40 : 0));
+  for (let i = -ARRIVAL; i < FRAMES && ram.r32(G.player) === player && ram.r32(player + 4) === 3; i++) {
+    const dirBits = [0x1000, 0x2000, 0x4000, 0x8000][Math.floor(Math.max(0, i) / 150)];
+    // (nothing held for the first frames, while he arrives)
+    rt.physics.setPad(i < 0 ? 0 : dirBits | (i % 40 < 8 ? 0x40 : 0));
     cameraAtCrash(rt);
     rt.frame();
     if (ram.r32(G.player) !== player || ram.r32(player + 4) !== 3) break;
     const zone = ram.r32(player + 0x18);
-    if (zone) rt.enterZone(zone);
+    if (zone && i >= 0) rt.enterZone(zone); // (while he arrives the camera stays where it is)
     seen.add(zone);
     const flags = ram.r32(player + 0xa8);
     if (flags & 1) landed++;
@@ -101,7 +106,8 @@ for (const f of files) {
     const d = Math.hypot(p[0] - p0[0], p[2] - p0[2]) / 256;
     if (d > maxDist) maxDist = d;
   }
-  if (name === "WillC" && !landed && column) bad(`${id}: Crash never landed`);
+  const rides = ram.r32(player + 0x100) >>> 28 !== 0; // (a state of his own: he swims in 0E)
+  if (name === "WillC" && !landed && column && !rides) bad(`${id}: Crash never landed`);
   const faults = rt.faults.filter((f) => !knownFault(id, f));
   if (faults.length) bad(`${id}: ${faults.length} script faults, first: ${faults[0]}`);
   if (faults.length < rt.faults.length) console.log(`${id}: known script fault, not from collision: ${rt.faults[0]}`);

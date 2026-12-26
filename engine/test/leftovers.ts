@@ -79,13 +79,13 @@ for (const d of ["S0", "S1", "S2", "S3"]) for (const f of readdirSync(join(dir, 
     if (ram.r32(0x80068f0c | 0) === restores) continue;
     const stay = before.filter((o) => !killed.has(o) && ram.r32(o + 4) === 3);
     left = stay.length;
-    // the only ones that may stay are flagged to (+0xAC & 0x1000000, +0x100 & 0x40000)
+    // the only ones that may stay are flagged to (+0xAC & 0x1000000, +0x100 & 0x10000)
     for (const o of stay) {
       const kind = `${entryName(rt.entryOf(o))}/${ram.r32(o + 0xb4)}`;
       kinds += ` ${kind}`;
-      if (!(ram.r32(o + 0xac) & 0x1000000) && !(ram.r32(o + 0x100) & 0x40000)) bad(`${kind} from before the death still there`);
+      if (!(ram.r32(o + 0xac) & 0x1000000) && !(ram.r32(o + 0x100) & 0x10000)) bad(`${kind} from before the death still there`);
     }
-    leftFruit = stay.filter((o) => entryName(rt.entryOf(o)) === "FruiC").length;
+    leftFruit = stay.filter((o) => entryName(rt.entryOf(o)) === "FruiC" && !(ram.r32(o + 0x100) & 0x10000)).length;
     break;
   }
   if (left < 0) {

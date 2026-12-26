@@ -38,7 +38,8 @@ export interface PropertyList {
 /** Property IDs whose meaning is known from the executable (see the notes). */
 export const PROP = {
   name: 0x2c, // u8 string: the entity's name
-  path: 0x4b, // 3×s16 points, zone-relative: world = ((point << 2) + zone origin) << 8 (entity_path_eval 8001F054)
+  path: 0x4b, // 3×s16 points, zone-relative: world = ((point << scale) + zone origin) << 8 (entity_path_eval, Crash 3 80020670)
+  scale: 0x30e, // the points' scale as a shift, 2 without it (new in Crash 3)
   id: 0x9f, // entity ID: index into g_entityFlags (8006B1C4); object var 30 = id << 8
   args: 0xa4, // spawn arguments, passed to gool_object_init as argc/argv
   type: 0xa9, // GOOL type (GOOL map slot); 0 = the player
@@ -132,7 +133,9 @@ export function pathPoint(item: Uint8Array, list: PropertyList, origin: [number,
   const p = findProperty(list, PROP.path);
   if (!p || i >= p.counts[0]) return undefined;
   const v = rowValues(item, p).slice(i * 3, i * 3 + 3);
-  return [((v[0] << 2) + origin[0]) * 256, ((v[1] << 2) + origin[1]) * 256, ((v[2] << 2) + origin[2]) * 256];
+  const scale = propertyInt(item, list, PROP.scale) ?? 2;
+  const at = (a: number) => ((v[a] << scale) + origin[a]) * 256;
+  return [at(0), at(1), at(2)];
 }
 
 export interface ZoneItems {

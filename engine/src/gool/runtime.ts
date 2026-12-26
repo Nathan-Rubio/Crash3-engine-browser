@@ -784,7 +784,12 @@ export class GoolRuntime {
     ram.w32(0x80061054 | 0, 2);
     ram.w32(G.paused, 0);
     ram.w32(0x80060a94 | 0, 0);
-    if (level === 2 || (level - 0x3b) >>> 0 < 2) ram.w32(0x80068f20 | 0, ram.r32(0x80068f3c | 0));
+    // Crash 3: 0x3A too, and the restores counter kept in 800691DC; 800691F4 = -1 unless it is 0x3A
+    if (level === 2 || (level - 0x3a) >>> 0 < 3) {
+      ram.w32(0x80068f20 | 0, ram.r32(0x80068f3c | 0));
+      ram.w32(0x800691dc | 0, ram.r32(CK.restores));
+    }
+    if (level !== 0x3a) ram.w32(0x800691f4 | 0, -1);
     // nsf_close's FUN_800162FC: the warp room's card manager goes (FUN_800363D0), keeping the new-card flag
     if (ram.r32(G.levelId) === 2) this.card.free();
     // and the VIDO type's slot 4 (FUN_80027B9C): the streams go (the engine puts back the texture pages they drew in)
@@ -851,10 +856,10 @@ export class GoolRuntime {
     return 0;
   }
   /** entity_property_get_int 800321D4 (mode 2, row 0, index 0, default 0). */
-  propInt(list: number, id: number): number {
+  propInt(list: number, id: number, none = 0): number {
     const ram = this.ram;
     const a = this.propFind(list, id, 0, 0);
-    if (!a) return 0;
+    if (!a) return none;
     const h = this.propHeader(list, id);
     switch (ram.u8at(h + 4) & 0x1f) {
       case 1: return ram.u8at(a);
@@ -966,7 +971,7 @@ export class GoolRuntime {
     return this.sqrt((x * x + z * z) >>> 0) << 8;
   }
 
-  // ---- entity paths (entity_path_eval 8001F054) ----
+  // ---- entity paths (entity_path_eval, Crash 3 80020670) ----
   /** Position along the entity's path at `progress` (x.8 point index) into `out`; returns the point count. */
   pathEval(obj: number, progress: number, out: number): number {
     const ram = this.ram;
@@ -976,7 +981,7 @@ export class GoolRuntime {
     let origin = 0, shift = 0;
     if (ram.r32(zone + 8) === 7) {
       origin = ram.r32(zone + 0x14);
-      shift = 2;
+      shift = this.propInt(list, 0x30e, 2) & 0x1f; // the entity's own scale, new in Crash 3 (Crash 2: always 2)
     } else this.count("entity_path_eval: path outside a zone");
     const n = this.propCount(list, 0x4b);
     const point = (p: number, i: number) => ((ram.s16(p + 2 * i) << shift) + ram.r32(origin + 4 * (i % 3))) * 0x100;
@@ -997,7 +1002,13 @@ export class GoolRuntime {
       const x0 = ram.r32(out), z0 = ram.r32(out + 8);
       const dx = nx - x0, dy = ny - ram.r32(out + 4), dz = nz - z0;
       if (ram.r32(obj + 0xac) & 0x8000) {
-        // follow the path by the object's position: project it onto this segment (8001F1F8 on)
+        // follow the path by the object's position: project it onto this segment (800208FC on). New in Crash 3: a segment
+        // starting further away (in x or z) than twice +0x134 is passed over, but for the last point
+        const reach = ram.r32(obj + 0x134) << 1;
+        if (whole < n - 1 && (Math.abs(ram.r32(obj + 0x60) - x0) > reach || Math.abs(ram.r32(obj + 0x68) - z0) > reach)) {
+          progress = (index + 1) * 0x100;
+          continue;
+        }
         const len = this.sqrt((Math.imul(dx >> 8, dx >> 8) + Math.imul(dz >> 8, dz >> 8)) >>> 0);
         if (len === 0) {
           ram.w32(obj + 0xa8, ram.r32(obj + 0xa8) | 0x200);
@@ -1361,6 +1372,10 @@ export class GoolRuntime {
         }
       }
     }
+    // new in Crash 3 (8001D16C): riding a jet ski (state 10; 14 with bit 0x40000000 of g_updateMask) touches the solids again
+    const rider = ram.r32(G.player);
+    const ride = rider ? ram.r32(rider + 0x100) >>> 28 : 0;
+    if (ride === 10 || (ride === 14 && ram.r32(0x80068f1c | 0) & 0x40000000)) this.solids.touchAll(rider);
     markInWater(ram, this.drawn); // object_draw_queue_flush 8003DB94
     this.frameEnd();
     this.demoReady = true;
@@ -1489,7 +1504,7 @@ export class GoolRuntime {
   }
 
   /**
-   * main_loop's pause (80011800, at the top of each frame, before the level switch). Start pressed (pad 0's pressed
+   * main_loop's pause (Crash 3 8001166C, at the top of each frame, before the level switch). Start pressed (pad 0's pressed
    * buttons 80069944 & 0x800), or the game still paused with the pause screen gone, flips g_paused, unless a demo
    * plays (8006CD14), the screen fades (8006CD18) or 8006CC98 is 0 (FUN_8002F228 sets it). Pausing spawns the pause
    * screen (gool_object_spawn(list 7 8006CB50, DispC, subtype 4), kept in g_pauseObject; a failed spawn leaves the
@@ -1503,8 +1518,11 @@ export class GoolRuntime {
     const ram = this.ram;
     const paused = ram.r32(G.paused);
     const pauseObject = ram.r32(G.pauseObject);
-    if ((!(ram.r32(0x80065bf0 | 0) & 0x800) && (paused !== 1 || pauseObject !== 0)) ||
-      ram.r32(0x8006909c | 0) !== 0 || ram.r32(CK.fade) !== 0 || ram.r32(0x80069020 | 0) === 0) {
+    const asked = ram.r32(0x80065bf0 | 0) & 0x800 || (paused === 1 && pauseObject === 0) || (paused === 0 && ram.u8at(0x80065bcc | 0) !== 0);
+    // (Crash 3: these only stop a pause from beginning, not from ending, and a white fade does not)
+    const refused = paused === 0 && (ram.r32(0x8006909c | 0) !== 0 || ram.r32(0x80069020 | 0) === 0 ||
+      (ram.r32(CK.fade) !== 0 && !(ram.r32(G.updateMask) & 0x800000)));
+    if (!asked || refused) {
       ram.w32(SND.pauseSignal, 0);
       return;
     }
@@ -1515,7 +1533,7 @@ export class GoolRuntime {
         this.clock = this.pausedClock;
       } else {
         const argv = this.scratch(1);
-        ram.w32(argv, 0);
+        ram.w32(argv, 1);
         this.sendEvent(0, pauseObject, 0xc00, 1, argv);
         this.releaseScratch(1);
         ram.w32(G.paused, 1);
@@ -1583,7 +1601,7 @@ export class GoolRuntime {
   fadeAdds = false;
 
   /**
-   * frame_end (8001645C), the parts the objects see: the screen fade (8006CD18) and g_updateMask = g_updateMaskNext.
+   * frame_end (Crash 3 80016634), the parts the objects see: the screen fade (8006CD18) and g_updateMask = g_updateMaskNext.
    * A fade above 0 fades in by 8006CD1C a frame down to 0; below −2 it fades out, up by the step: at 0 it becomes −2
    * (unless g_updateMask has 0x400000), and −2 / −1 draw full black and become −1, which the scripts wait for.
    * FUN_80016B08 draws it: a full-screen rectangle of the level from the table at 8005B500, subtractive (additive with
@@ -1601,7 +1619,7 @@ export class GoolRuntime {
     this.backgroundFilled = (mask & 0x2000) !== 0;
     let fade = ram.r32(CK.fade);
     let drawn = 0;
-    if (fade !== 0) {
+    if (fade !== 0 && ram.r32(G.paused) !== 1) { // (Crash 3: a fade waits while the game is paused, and is not drawn)
       if (fade < 1) {
         if (fade < -2) {
           fade += ram.r32(CK.fadeStep);
@@ -1631,14 +1649,14 @@ export class GoolRuntime {
     // adds 0x22 to g_vsyncTicks then, which nothing here reads
     if (mask & 0x200000) this.card.update();
     ram.w32(0x80068fa4 | 0, 0x11); // g[43]: the clock since the frame began (0x11 in a demo): one tick, never a slow frame
-    // the clock: a demo's recorded one (8005F374), and the frame's dt from it (FUN_80016F04: 0x11, 0x22 or 0x33, longer
+    // the clock: a demo's recorded one (8005F374), and the frame's dt from it (Crash 3: 0x21 to 0x23 count as 0x22, other
     // steps as they are). The clock runs on while a level loads, so the first frame's step is long. dt counts from
     // g_prevFrame, which stays the frame from before the load while 800675AC counts the frames not drawn
     const last = this.clock;
     if (ram.r32(0x80061054 | 0) === 0) this.prevClock = last;
     this.clock = ram.r32(DEMO.mode) === 2 ? ram.r32(ram.r32(DEMO.at)) : (last + (this.demoReady ? 0x22 : LOAD_STEP)) | 0;
     const step = (this.clock - this.prevClock) | 0;
-    ram.w32(ram.r32(P.prevFrame) + 0x18, step < 0 ? 0x22 : step < 19 ? 0x11 : step < 36 ? 0x22 : step < 53 ? 0x33 : step);
+    ram.w32(ram.r32(P.prevFrame) + 0x18, (step - 0x21) >>> 0 < 3 ? 0x22 : step);
     // 800675AC counts the frames left before frame_end draws again after a level switch (2); once at 0, with
     // g_updateMask 0x40000 FUN_8002706C copies the full-screen stream's picture (VRAM x 0, y 264, its width x 240)
     // into the frame being drawn, under everything DrawOTag then draws (8004C644)
@@ -2888,7 +2906,7 @@ export class GoolRuntime {
     walk(ram.r32(header + 4));
   }
   /** gool_tree_find 80018BE4 from a list header: the first object (parents first) the test accepts, else 0. */
-  private treeFind(header: number, test: (o: number) => boolean): number {
+  treeFind(header: number, test: (o: number) => boolean): number {
     const ram = this.ram;
     const find = (o: number): number => {
       for (; o; ) {
@@ -3291,11 +3309,12 @@ export class GoolRuntime {
   private deactivateZone(z: number): void {
     const { ram } = this;
     const at = ram.r32(z + 0x10) + 0x2bc;
+    // (Crash 3 8002157C: the player first, whether the zone is active or not)
+    const player = ram.r32(G.player);
+    if (player && ram.r32(player + 0x18) === z) ram.w32(player + 0x18, ram.r32(0x80065d60 | 0));
     if (!(ram.r32(at) & 1)) return;
     this.activeZones.delete(z);
     this.killLoose(z);
-    const player = ram.r32(G.player);
-    if (player && ram.r32(player + 0x18) === z) ram.w32(player + 0x18, ram.r32(0x80065d60 | 0));
     ram.w32(at, ram.r32(at) & ~3);
   }
 

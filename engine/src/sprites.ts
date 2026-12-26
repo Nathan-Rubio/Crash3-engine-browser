@@ -91,12 +91,12 @@ export function flatMesh(quads: FlatQuad[], layer: number | undefined): WorldMes
 }
 
 /** A TPAG word of a record: the EID, or (once entry_ref_resolve 80014260 ran) its NSD record [address, EID]. */
-function tpagOf(ram: Ram, at: number): number {
+export function tpagOf(ram: Ram, at: number): number {
   const w = ram.r32(at);
   return (w & 1 ? w : w ? ram.r32(w + 4) : 0) >>> 0;
 }
 
-function textureAt(ram: Ram, at: number): number[] {
+export function textureAt(ram: Ram, at: number): number[] {
   return Array.from({ length: 6 }, (_, i) => ram.u16(at + 2 * i));
 }
 

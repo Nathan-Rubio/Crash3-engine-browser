@@ -82,20 +82,22 @@ for (const f of files) {
     continue;
   }
   paused++;
-  if (entryName(rt.entryOf(pauseObject)) !== "DispC" || ram.r32(pauseObject + 0xb4) !== 4) {
-    bad(`the pause object is ${entryName(rt.entryOf(pauseObject))} subtype ${ram.r32(pauseObject + 0xb4)}`);
+  if (entryName(rt.entryOf(pauseObject)) !== "DispC" || ram.r32(pauseObject + 0xb4) !== 0x40004) {
+    bad(`the pause object is ${entryName(rt.entryOf(pauseObject))} type and subtype ${ram.r32(pauseObject + 0xb4).toString(16)}`);
   }
   if (ram.r32(pauseObject + 0x44) !== (G.objectLists + 8 * 7 | 0)) bad("the pause object is not in object list 7");
   const before = pos(), timer = ram.r32(G.gameTimer), clock = ram.r32(G.frameCount);
   const state = ram.r32(pauseObject + 0x1c);
   let small = false;
+  const world = player.drawsWorld; // (the sea levels have none)
+  const fills = (ram.r32(G.updateMask) & 0x2000) !== 0; // (the sea and flying levels never fill the background)
   for (let i = 0; i < 60; i++) {
     frame(i % 2 ? PAD.right : 0);
     const { shift, filled } = player.picture;
-    if (shift === 8 && filled && player.drawsWorld) small = true;
-    if (!filled && !small) bad("the background stops before the small picture is drawn");
-    if (!filled && player.drawsWorld) bad("the world is drawn over the kept picture");
-    if (small && filled && !player.drawsWorld) bad("the background is drawn over the kept picture");
+    if (shift === 8 && (filled || !fills) && player.drawsWorld === world) small = true;
+    if (fills && !filled && !small) bad("the background stops before the small picture is drawn");
+    if (fills && !filled && player.drawsWorld) bad("the world is drawn over the kept picture");
+    if (world && small && filled && !player.drawsWorld) bad("the background is drawn over the kept picture");
   }
   if (!small || player.picture.filled || player.picture.shift) bad(`the paused picture is ${JSON.stringify(player.picture)}`);
   if (!player.paused) bad("unpaused by itself");
@@ -116,7 +118,7 @@ for (const f of files) {
   if (ram.r32(G.frameCount) - clock > 1) bad(`g_frameCount was not put back (${ram.r32(G.frameCount) - clock} on)`);
   const t = ram.r32(G.gameTimer);
   for (let i = 0; i < 30; i++) frame();
-  if (!player.picture.filled || player.picture.shift || player.picture.cover) bad(`the picture after the pause is ${JSON.stringify(player.picture)}`);
+  if (player.picture.filled !== fills || player.picture.shift || player.picture.cover) bad(`the picture after the pause is ${JSON.stringify(player.picture)}`);
   if (ram.r32(G.gameTimer) === t && ram.r32(G.updateMask) & 0x1000) bad("g_gameTimer stands after the pause");
   for (const x of faults()) bad(`script fault: ${x}`);
 }

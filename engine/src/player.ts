@@ -125,7 +125,10 @@ export class Player {
         },
       };
       const camera = this.camera;
-      rt.cameraMessage = (kind, args) => camera.post(kind, args);
+      rt.cameraMessage = (kind, args) => {
+        if (kind === 0xb00) this.cameraNow(camera);
+        else camera.post(kind, args);
+      };
       camera.player = {
         // FUN_80023084: gool_send_event(0, g_player, event, argc, argv), argv in the camera path's item in memory
         event: (path, offset, event, argc) => {
@@ -147,10 +150,6 @@ export class Player {
         },
         object: (at) => ({ position: [0x60, 0x64, 0x68].map((o) => ram.r32(at + o)), rotation: [0x6c, 0x70, 0x74].map((o) => ram.r32(at + o)) }),
         skipLocked: () => ram.r32(0x800690a0 | 0) !== 0,
-        refresh: () => {
-          camera.update(this.cameraTarget(), ram.r32(0x80065bf4 | 0));
-          this.writeCamera(camera);
-        },
         musicStart: () => rt.sound.musicStart(),
       };
       rt.checkpointCamera = {
@@ -237,6 +236,24 @@ export class Player {
     }
   }
 
+  /**
+   * New in Crash 3, camera_message_post 80027D6C kind 0xB00: with bit 0x40000000 of g_updateMask (flying and motorbike
+   * levels) main_loop leaves the camera to Crash's script, which asks for it in the middle of his update, once he has
+   * moved: camera_update (unless g_gameMode is over 0x100) and camera_setup_matrices.
+   */
+  private cameraNow(camera: GameCamera): void {
+    const ram = this.rt.ram;
+    if (ram.r32(0x80068f3c | 0) > 0x100) return;
+    const runs = (ram.r32(G.updateMask) & 2) !== 0;
+    if (runs) camera.update(this.cameraTarget(), this.held);
+    this.setupCamera(camera.zone?.eid ?? null, camera.steerYaw, camera, runs ? camera.gameMode : null);
+  }
+  private held = 0;
+  /** Whether Crash's script runs the camera (see cameraNow). */
+  private get scriptCamera(): boolean {
+    return (this.rt.ram.r32(G.updateMask) & 0x40000000) !== 0;
+  }
+
   /** One game frame: the pad, the camera's zone and yaw, then every object (gool_update_all). */
   frame(
     held: number,
@@ -246,6 +263,23 @@ export class Player {
     gameMode: number | null = null,
   ): void {
     if (!this.obj) return;
+    const rt = this.rt;
+    this.held = held;
+    if (!this.scriptCamera || rt.paused) this.setupCamera(zoneEid, steerYaw, camera, gameMode);
+    rt.physics.setPad(held);
+    rt.frame();
+    if (rt.lines.length) this.fields = [...this.fields, ...objectLines(rt.ram, rt, rt.lines)];
+    this.followJetpack();
+    if (!rt.paused) this.camera?.tick(rt.clock);
+  }
+
+  /** What camera_update and camera_setup_matrices leave for the objects and the renderers. */
+  private setupCamera(
+    zoneEid: number | null,
+    steerYaw: number,
+    camera: { position: number[]; rotation: number[]; objectSettings?: (height: () => number) => [number, number][]; effectSettings?: () => EffectSettings; projection?: number; zone?: { worlds: number[] } | null } | null,
+    gameMode: number | null,
+  ): void {
     const rt = this.rt;
     if (zoneEid !== null) rt.enterZone(this.zone(zoneEid));
     // camera_update (80026CA0), when it ran this frame, set g_gameMode (8006CBB4) from the zone flags
@@ -307,11 +341,6 @@ export class Player {
       // has worlds
       if (rt.ram.r32(G.updateMask) & 1 && camera.zone?.worlds.length) rt.wavePhases(false);
     }
-    rt.physics.setPad(held);
-    rt.frame();
-    if (rt.lines.length) this.fields = [...this.fields, ...objectLines(rt.ram, rt, rt.lines)];
-    this.followJetpack();
-    if (!rt.paused) this.camera?.tick(rt.clock);
   }
 
   /**
@@ -324,10 +353,10 @@ export class Player {
 
   /**
    * Whether camera_update runs this frame (main_loop: not while paused, and with a player only while g_updateMask has
-   * 2: Crash's deaths clear it).
+   * 2: Crash's deaths clear it; nor when his script runs it, see cameraNow).
    */
   get cameraFollows(): boolean {
-    if (this.rt.paused) return false;
+    if (this.rt.paused || (this.obj && this.scriptCamera)) return false;
     return !this.obj || (this.rt.ram.r32(G.updateMask) & 2) !== 0;
   }
 

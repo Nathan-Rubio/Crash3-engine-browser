@@ -1,4 +1,4 @@
-// Crash 2's deaths and checkpoints (checkpoint_save 8002F34C, level_restore_checkpoint 8002F6C8, frame_end's fade) on
+// Deaths and checkpoints (checkpoint_save 8002F34C, level_restore_checkpoint 8002F6C8, frame_end's fade) on
 // every level:
 //   node test/death.ts <extracted folder> [level hex ids...]
 // Starts each level as the developer page does (the game camera on spawn record 0, the objects through the spawn
@@ -86,6 +86,8 @@ for (const f of files) {
   const recZone = ram.r32(RECORD0 + 0x24);
   if (!recZone) bad("record 0 has no zone");
 
+  // (boss 03 lets him in only after some 250 frames)
+  for (let i = 0; i < 400 && hex === "03" && ram.r32(crash + 0x1c) !== 1; i++) frame();
   // death: event 0x900, then up to 400 frames for the fade, the restore and the fade in
   const before = ram.r32(RESTORES);
   const out = Array.from({ length: 0x300 }, (_, i) => ram.r32(G.entityFlags + 4 * i) & 1);
@@ -157,6 +159,12 @@ for (const f of files) {
     if (!c) note = `, checkpoint crate ${number} did not spawn`;
     else {
       const cp = [0, 1, 2].map((a) => ram.r32(c + 0x60 + 4 * a));
+      // (on the water the crate goes up and down: its place at the save is what counts)
+      const save = rt.checkpointSave.bind(rt);
+      rt.checkpointSave = (o, rec, first, mode) => {
+        if (o === c) for (let a = 0; a < 3; a++) cp[a] = ram.r32(c + 0x60 + 4 * a);
+        save(o, rec, first, mode);
+      };
       for (let a = 0; a < 3; a++) ram.w32(crash + 0x60 + 4 * a, cp[a] + (a === 0 ? -0x6000 : a === 1 ? 0x100 : 0));
       for (const a of [0x84, 0x88, 0x8c]) ram.w32(crash + a, 0);
       for (let k = 0; k < 40 && ram.r32(RECORD0 + 0x34) !== 0; k++) {

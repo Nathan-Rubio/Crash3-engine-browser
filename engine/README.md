@@ -26,6 +26,7 @@ disassembled. In Crash 2 level 3C is the title and 02 the warp room; Crash 3 see
 | `player.ts` | one game frame: pad, scripts, spawning, level changes |
 | `gool/runtime.ts` | the script interpreter and the object routines, on a PlayStation-style memory (`ram.ts`) |
 | `gool/physics.ts`, `collision.ts`, `solids.ts`, `channel.ts`, `water.ts` | movement and collision |
+| `shadow.ts` | the characters' shadows, drawn into their texture every frame |
 | `gool/spawnqueue.ts`, `streams.ts`, `cardmanager.ts`, `memcard.ts` | spawning, picture streams, the memory card |
 | `gool/r3000.ts`, `gte.ts` | the native code inside scripts, and the geometry coprocessor |
 | `gool/disasm.ts` | the script disassembler |

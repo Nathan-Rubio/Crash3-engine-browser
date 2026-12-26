@@ -37,7 +37,11 @@ Prepared at the end of the Crash 2 project. Done:
   drawn, textured and animated in 10, 0C and 1B, HUD, Continue screen, title text and stars. **Not drawn: the sea of the
   water levels and the ground of the flying levels**, meshes of their own (same section).
 
-Not done: "Plan" from step 7 on; Crash still falls through every floor.
+- Plan step 7, first part: **levels can be played**: Crash lands, walks, jumps, spins, breaks crates, dies, comes back, and
+  pauses (section "Playing"). Seen in the browser in 02 0A 0C 0E 10 12 14 1B 26. Left of step 7: the memory card and the rest of
+  the warp room's own code (`WARPSCUS.BIN`), and the open points at the end of that section.
+
+Not done: the rest of step 7, and the plan from step 8 on.
 
 ## Disc (checked 2026-12-26)
 
@@ -345,6 +349,34 @@ the 0E loop and all "matrix builder" errors are gone; 10 levels have faults, mos
 New faults, now that Crash is in the level: WEfOC in 1B (state 31), and in 11 `ChoOC` sends event 0xC00 to something that is
 not an object, which stops `soundends`. `collision`: "never landed" on 28 levels, where before Crash was not over any floor.
 The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
+
+## Playing (plan step 7, 2026-12-26)
+
+- **Why Crash never landed: entity property 0x30E**, the shift that makes path points into positions (default 2; in Crash 2 it is
+  always 2), read by entity_path_eval 80020670. The bubble he arrives in (WEfOC) was put in the wrong place, and him with it.
+- **Collision** (`gool/collision.ts`, `solids.ts`, `channel.ts`): object_world_collide 8002AA94 and what it calls, compared
+  function by function with Crash 2's. `test/collide.ts` runs our port and the game's own machine code (`r3000.ts`) on the same
+  400 random moves per level: **15,200 moves on 38 levels, no difference** (28 29 2A 3C have no player box). The list of
+  neighbour zones has flags at zone header +0x1D4. The path edge tables `vcm?X` (8002F678) are in 0C 10 12 18 1E 24.
+- obj+0x100, top 4 bits: what the player is doing (2 swims, 9 / 11 / 14 rides, 10 jet ski, 13 flies, 14 motorbike).
+- **Camera from the script:** with g_updateMask 0x40000000 (05 13 17 1F flying, 14 15 20 25 motorbike) main_loop does not run the
+  camera. The player's script posts camera message 0xB00 in the middle of its update, which runs it (`player.ts` cameraNow).
+- **Pause** (8001166C): what can refuse it is only looked at when not paused; a white fade (0x800000) does not; event 0xC00 has
+  argument 1. The fade stands still while paused. Start does nothing in 07 (80069020 = 0).
+- **Level changes:** title 3C, NEW GAME, intro 28, then the warp room 02 at spawn record 1 (`test/levelchange.ts`).
+- After a death objects with obj+0x100 & 0x10000 stay, such as fruit in state 12 (zone_deactivate's rule).
+- **Shadows** (`shadow.ts`, FUN_8001CD80): real silhouettes. ShadC is a sprite of two pieces (the second 5% larger) on the ground;
+  each frame the owner's model is drawn into its texture from 6800 units under the ground (projection 0x1EB), through emitter
+  kind 5 (8003FC18): flat 0x204088, the pixel 0x1111, so four texels of palette entry 1. The picture in the file (a grey ramp) is only a
+  placeholder. The shadow objects are at 800690C4 and 800691E0, the owners' draw records at 80060A98 / 80060A9C. The table 8005C230
+  is the flash setup by emitter kind (record word 10).
+- **Tests:** pass: camera collide collision death fade gool leftovers levelchange levels music objects pause physics scenery slst
+  spawns streams touch turned waves. Fail: `soundends` (the spin's sound spn0A stops after about 14 frames in 12 and 1E; not known whether
+  Crash 3's script does that, and the test finds no spins in 11), `sound` (28, 3A, 3B: no music; the test may read a Crash 2 offset),
+  `effects` (title without stars in the test), `entities` (a camera item in 0D). Written for Crash 2's levels and not moved over:
+  credits demo disc gooldis goolformat ground jetpack looks mud snowgo.
+- **Open:** memory card (WARPSCUS.BIN); jet ski waves 80044CA0; opcode 0x43 sub 0; nothing here compared with
+  the real game in DuckStation.
 
 ## Expected differences from Crash 2 (from general knowledge of the game; all unverified)
 

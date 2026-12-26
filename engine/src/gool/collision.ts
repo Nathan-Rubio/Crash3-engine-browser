@@ -1,4 +1,8 @@
-// Crash 2's world collision, ported from SCUS_941.54 (see CRASH2_RE_NOTES.md, "World collision"): object_world_collide?
+// Crash 3's world collision: object_world_collide 8002AA94 moves an object through the zone octrees in sub-steps
+// (collide_substeps 8002AF70), each (collide_move_step 8002CEA8) a floor step (8002C230), the walls (8002EC2C, 8003B874), the
+// nearest free cell (8002F0F8), a ceiling (8002CAE4, 8002C604) and the zone check (8002CD8C). It was ported from Crash 2
+// first and then compared with Crash 3 function by function; the octree walk, the turned boxes and the probe are the
+// same code in both. Function addresses further down are Crash 2's unless they say Crash 3. Of Crash 2:
 // (80029884) moves an object through the zone octrees in sub-steps (80029D0C), each one a floor step (8002B164), the
 // wall map (8002DE08, 8003C88C) and its nearest free cell (8002E280), a ceiling (8002BC38, 8002B57C) and the zone
 // check (8002BF58). It is Crash 1's collision (engine/src/collision.ts, move_with_collision 8002BE8C there) with
@@ -6,9 +10,9 @@
 // The solid objects (the list solids.ts keeps, filled by FUN_8002C324) take part in the floor (8002A554), the walls
 // (8002D6E4) and the ceiling (8002B57C), and make the contacts (FUN_8001A710) the scripts read in +0x58.
 // Turned (kind 1) solids: their faces' heights in solids.ts, their cuts in the wall map here (8002CC50).
-// On the river, boulder and bee-level paths the move is first held inside the level's channel (channel.ts, 8002E884).
+// On six levels a table of path edges (entry vcm?X) also goes into the wall map (collide_path_grid_slide 8002F678).
 import type { GoolRuntime } from "./runtime.ts";
-import { holdInChannel } from "./channel.ts";
+import { pathEdges } from "./channel.ts";
 import { boxesOverlap, sliceBox } from "./solids.ts";
 
 const NONE = -999999999; // the game's "nothing found" (0xC4653601)
@@ -18,7 +22,7 @@ const C = {
   stuck: 0x80060ac8 | 0, // a move that got nowhere last time, kept at 8005F4A0..A8
   stuckMove: 0x8006c2c8 | 0,
   pathFlags: 0x80067a28 | 0, // the camera settings item's property 0x185 (world_render_mode_from_zone? 80020A24)
-  waterLevel: 0x800690d0 | 0,
+  updateMask: 0x80068f1c | 0,
   discTable: 0x8005c884 | 0, // 32 rows: the object's footprint stamped into the wall map (copied by 8002CAB8)
   searchTable: 0x8005c074 | 0, // 152 (a, b) pairs: the order free cells are looked for
 };
@@ -76,14 +80,14 @@ export class WorldCollision {
   private header(zone: number): number {
     return this.rt.ram.r32(zone + 0x10);
   }
-  /** The zone's neighbours that take part in collision (+0x1B4 flag 4), in list order. */
+  /** The zone's neighbours that take part in collision (+0x1D4 flag 4; Crash 2 +0x1B4), in list order. */
   private neighbours(zone: number): number[] {
     const ram = this.rt.ram;
     const h = this.header(zone);
     const out: number[] = [];
     const n = ram.r32(h + 0x190);
     for (let i = 0; i < n; i++) {
-      if (!(ram.r32(h + 0x1b4 + 4 * i) & 4)) continue;
+      if (!(ram.r32(h + 0x1d4 + 4 * i) & 4)) continue;
       const z = this.rt.resolve(h + 0x194 + 4 * i);
       if (z < -0xff) out.push(z);
     }
@@ -115,10 +119,14 @@ export class WorldCollision {
 
   // ---- the object ----
 
-  /** The object's height: the top of its box (data block +0x40), or 0x29900 for +0x100 & 0x40000000. */
+  /** The object's height: the top of its box (data block +0x40). */
   private height(obj: number): number {
     const ram = this.rt.ram;
-    return ram.r32(obj + 0x100) & 0x40000000 ? 0x29900 : ram.r32(ram.r32(obj + 8) + 0x40);
+    return ram.r32(ram.r32(obj + 8) + 0x40);
+  }
+  /** The kind of state the object is in (+0x100 >> 28). In 2 it swims: no floor, and it is moved to the ceiling. */
+  private state(obj: number): number {
+    return this.rt.ram.r32(obj + 0x100) >>> 28;
   }
 
   // ---- the leaf cache (FUN_80029538, octree collection 8003BF90) ----
@@ -126,13 +134,12 @@ export class WorldCollision {
   private refill(p: number[], obj: number): void {
     const ram = this.rt.ram;
     const box = this.cacheBox;
-    const tall = ram.r32(obj + 0x100) & 0x40000000;
-    const mid = tall ? 0 : idiv(this.height(obj), 2);
+    const mid = idiv(this.height(obj), 2);
     box[0] = p[0] - 0x12c00;
-    box[1] = tall ? p[1] - 0x10b80 : p[1] + mid - 0x25800;
+    box[1] = p[1] + mid - 0x25800;
     box[2] = p[2] - 0x12c00;
     box[3] = p[0] + 0x12c00;
-    box[4] = tall ? p[1] + 0x3a480 : p[1] + mid + 0x25800;
+    box[4] = p[1] + mid + 0x25800;
     box[5] = p[2] + 0x12c00;
     this.leaves = [];
     this.entries = 0;
@@ -192,7 +199,7 @@ export class WorldCollision {
 
   // ---- the floor (8002B164) ----
 
-  /** The cell callback (8002A1B8): trigger codes and special classes become events; returns 1 when not a floor. */
+  /** The cell callback (Crash 3 8002B1CC): trigger codes and special classes become events; returns 1 when not a floor. */
   private cellEvent(obj: number, v: number): number {
     const ram = this.rt.ram;
     const flags = (f: number) => ram.w32(obj + 0xa8, ram.r32(obj + 0xa8) | f);
@@ -208,10 +215,6 @@ export class WorldCollision {
       case 3: event(0x2100); break;
       case 4:
         event(0x1f00);
-        if (ram.r32(obj + 0x100) & 0x40000000 && k === 1) {
-          ram.w32(obj + 0x11c, 0x900);
-          return 1;
-        }
         break;
       case 5: event(0x1e00); break;
       case 6: event(0xd00); break;
@@ -219,9 +222,9 @@ export class WorldCollision {
       case 11: event(0x900); return 1;
       case 12: event(0x2300); break;
       case 13: event(0x3300); break;
-      case 14: event(0x3500, 0x2000400); break;
+      case 14: event(0x3500, this.state(obj) === 14 ? 0x400 : 0x2000400); break;
       case 15: flags(0x4000000); break;
-      case 18: event(0x4200); break;
+      case 18: event(0x2100); break;
       case 27: event(0x3000); break;
       case 28: event(0x3100); break;
       default:
@@ -237,13 +240,7 @@ export class WorldCollision {
       event(0x4000);
       return 0;
     }
-    if (k === 5) return 1; // class 4
-    if (k === 3) {
-      // class 2: a floor only with the camera path's flag 0x200 for objects with both 0x4000000 and 0x20000000
-      if (!(ram.r32(C.pathFlags) & 0x200)) return 1;
-      return (ram.r32(obj + 0x100) & 0x24000000) === 0x24000000 ? 0 : 1;
-    }
-    return 0;
+    return k === 5 || k === 3 ? 1 : 0; // classes 4 and 2 are no floor
   }
 
   /** FUN_8003CD0C with FUN_8002A3B0's box: the average top of the ground cells and of the other cells under q. */
@@ -279,7 +276,7 @@ export class WorldCollision {
     if (cur[1] - cand[1] > 0) limit += cur[1] - cand[1];
     q.splice(0, 6, cand[0] - 0x640, cand[1] - 0x4b00, cand[2] - 0x640, cand[0] + 0x640, cand[1] + h, cand[2] + 0x640);
     let [ground, solid] = this.scanFloor(obj, limit);
-    if (ram.r32(obj + 0x100) & 0x40) ground = solid = NONE;
+    if (this.state(obj) === 2) ground = solid = NONE;
     this.solidFloor = solid === NONE ? 0 : solid;
     this.groundFloor = ground === NONE ? 0 : ground;
     let status = 0x40001;
@@ -336,16 +333,16 @@ export class WorldCollision {
 
   /**
    * The mover's own rules for a solid object `s` (collide_object_floors 8002A554 and collide_object_walls 8002D6E4
-   * share them): enemies (category 0x300) without state flags 0x1012, and objects with +0x100 & 0x20, are not solid
-   * while the mover attacks (+0x100 & 0x10 or effect 5); a mover with +0x100 & 0x10000 passes through everything,
-   * unless the object has +0x100 & 0x10000 too.
+   * share them): enemies (category 0x300) without state flags 0x412, and objects with +0x100 & 0x20, are not solid
+   * while the mover attacks (+0x100 & 0x10 or effect 5); a mover with +0x100 & 0x4000 passes through everything,
+   * unless the object has +0x100 & 0x4000 too (Crash 3's bits).
    */
   private passesThrough(mover: number, s: number): boolean {
     const ram = this.rt.ram;
     const attacking = (ram.r32(mover + 0x100) & 0x10) !== 0 || ram.r32(mover + 0x108) === 5;
     const soft =
-      (this.rt.solids.category(s) === 0x300 && (ram.r32(s + 0xb0) & 0x1012) === 0) || (ram.r32(s + 0x100) & 0x20) !== 0;
-    return ((attacking && soft) || (ram.r32(mover + 0x100) & 0x10000) !== 0) && (ram.r32(s + 0x100) & 0x10000) === 0;
+      (this.rt.solids.category(s) === 0x300 && (ram.r32(s + 0xb0) & 0x412) === 0) || (ram.r32(s + 0x100) & 0x20) !== 0;
+    return ((attacking && soft) || (ram.r32(mover + 0x100) & 0x4000) !== 0) && (ram.r32(s + 0x100) & 0x4000) === 0;
   }
 
   /**
@@ -377,9 +374,9 @@ export class WorldCollision {
       last = e;
       if (!(ram.r32(s + 0xac) & 0x20000) || this.passesThrough(obj, s)) continue;
       const m = ram.r32(obj + 0x100);
-      if ((m & 0xa00000) === 0x200000 && !(ram.r32(s + 0xb0) & 0x200000)) {
-        // a mover with +0x100 & 0x200000 only stands on objects with +0x100 & 0x200 (& 8: with bit 31)
-        if (!(m & 8) ? !(ram.r32(s + 0x100) & 0x200) : ram.r32(s + 0x100) >= 0) continue;
+      if ((m & 0x280000) === 0x80000 && !(ram.r32(s + 0xb0) & 0x80000)) {
+        // a mover with +0x100 & 0x80000 only stands on objects with +0x100 & 0x80 (& 8: with 0x4000000)
+        if (!(ram.r32(s + 0x100) & (m & 8 ? 0x4000000 : 0x80))) continue;
       }
       ram.w32(s + 0xa8, ram.r32(s + 0xa8) | 0x4000);
       result = top + 1;
@@ -405,7 +402,7 @@ export class WorldCollision {
     const solids = rt.solids;
     const n = solids.count;
     if (n === 0) return;
-    const wallsOn = !this.wallsOff(obj);
+    const wallsOn = !this.wallsOff();
     const on = ram.r32(obj + 0x58);
     const tz = cellTrunc(cand[2] - cur[2]) + 16;
     const tx = cellTrunc(cand[0] - cur[0]) + 16;
@@ -438,7 +435,7 @@ export class WorldCollision {
         (ram.r32(s + 0xac) & 0x10000) !== 0 &&
         !this.passesThrough(obj, s) &&
         !(ram.r32(s + 0xa8) & 0x4000) &&
-        (solids.headerKind(s) !== 0xe || region[1] < box[1]);
+        (ram.s16(s + 0xb6) !== 0xe || region[1] < box[1]);
       if (solid) {
         this.wallMap[row] &= ~bit;
         if (kind === 0) {
@@ -649,7 +646,8 @@ export class WorldCollision {
     for (const l of this.leaves) {
       const k = cls(l.v), c = code(l.v);
       if (k === 3 || k === 4) continue;
-      const wall = k === 1 || k === 5 ? yStep < l.y1 && l.y0 < yTop : (c === 0 || c > 0x1a || invincible) && yFeet < l.y1 && l.y0 < yTop;
+      // class 6 (Crash 3) stops an object only when it begins below the height that can be stepped on
+      const wall = k === 6 ? l.y0 < yStep && yFeet < l.y1 : k === 1 || k === 5 ? yStep < l.y1 && l.y0 < yTop : (c === 0 || c > 0x1a || invincible) && yFeet < l.y1 && l.y0 < yTop;
       if (!wall) continue;
       const xa = cellFloor(l.x0 - cx), xb = cellFloor(l.x1 - cx);
       const za = cellFloor(l.z0 - cz), zb = cellFloor(l.z1 - cz);
@@ -661,19 +659,23 @@ export class WorldCollision {
     }
   }
 
-  private wallsOff(obj: number): boolean {
-    return (this.currentZoneFlags() & 0x100000) !== 0 || (this.rt.ram.r32(obj + 0x100) & 0x10000000) !== 0;
+  private wallsOff(): boolean {
+    return (this.currentZoneFlags() & 0x100000) !== 0;
   }
 
   private wallsStep(cur: number[], cand: number[], obj: number): void {
     const ram = this.rt.ram;
-    if (!this.wallsOff(obj)) {
+    if (!this.wallsOff()) {
       this.wallMap.fill(0);
       this.visited.fill(0);
       const effect = ram.r32(obj + 0x108);
       const invincible = (effect - 3) >>> 0 < 2 || effect === 2 || (ram.r32(obj + 0xb0) & 2) !== 0;
       const y = ram.r32(obj + 0x64);
       this.buildWallMap(invincible, y + this.stepHeight, y + FEET, cur[1] + this.height(obj), cur[0], cur[2]);
+      const path = ram.r32(C.pathFlags);
+      if (ram.r32(C.updateMask) & 0x4000000 && path & 0x20000 && (!(path & 0x40000) || ram.r32(obj + 0x100) & 0x2000000)) {
+        pathEdges(this.rt, cur, (x, z) => this.outline(x, z));
+      }
     }
     // solid objects as walls, and the contacts they make
     this.objectWalls(cur, cand, obj, true);
@@ -703,11 +705,11 @@ export class WorldCollision {
   /**
    * FUN_8002DFA8: pass 0 removes the plain boxes of the step cells (classes 1, 5) near the feet, pass 1 adds those of
    * the others above the feet. The game sizes a cell's height with the depth of the cell before it (a register it has
-   * not set yet for this one); that is kept.
+   * not set yet for this one); that is kept. For the first cell it still holds a row wall_map_resolve tried last, `before`.
    */
-  private wallMapAdd(set: boolean, pass: number, p: number[]): number {
+  private wallMapAdd(set: boolean, pass: number, p: number[], before: number): number {
     let count = 0;
-    let prevDepth = 0;
+    let prevDepth = before & 0xffff;
     for (const l of this.leaves) {
       const k = cls(l.v) + 1;
       if (k === 5) continue;
@@ -727,10 +729,10 @@ export class WorldCollision {
   private resolveWalls(cur: number[], tx: number, tz: number, obj: number, depth: number): [number, number] | null {
     const ram = this.rt.ram;
     const on = ram.r32(obj + 0x58);
-    const riding = on !== 0 && ram.r32(ram.r32(ram.r32(on + 0xc) + 0x10)) === 0x22;
+    const riding = on !== 0 && ram.s16(on + 0xb6) === 0x22;
     const s = this.search;
     for (;;) {
-      if (this.free(tx, tz) || this.wallsOff(obj)) return [tx, tz];
+      if (this.free(tx, tz) || this.wallsOff()) return [tx, tz];
       for (let i = 0; i < s.length; i += 2) {
         const a = s[i], b = s[i + 1];
         const tries = [[a, b], [a, -b], [-a, b], [-a, -b]];
@@ -746,8 +748,8 @@ export class WorldCollision {
       return null;
     }
     ram.w32(obj + 0xa8, ram.r32(obj + 0xa8) | 0x8000);
-    if (this.wallMapAdd(false, 0, cur)) {
-      this.wallMapAdd(true, 1, cur);
+    if (this.wallMapAdd(false, 0, cur, tz - 16)) {
+      this.wallMapAdd(true, 1, cur, tz - 16);
       // solid objects again, with the wanted cell at the centre and no contacts
       this.objectWalls(cur, cur, obj, false);
     }
@@ -756,25 +758,22 @@ export class WorldCollision {
 
   // ---- the ceiling (8002BC38, 8002B57C) ----
 
+  /** The lowest bottom of the class 6 cells the last ceiling scan met (Crash 3), 0x7fffffff for none. */
+  private lowBar = 0x7fffffff;
+
   private ceilingScan(obj: number, cand: number[], stuck: boolean): number {
     const ram = this.rt.ram;
-    const tall = ram.r32(obj + 0x100) & 0x40000000;
-    const swim = ram.r32(obj + 0x100) & 0x40;
+    const swim = this.state(obj) === 2;
     const h = this.height(obj);
     const q = this.query;
     if (!swim) {
       const top = cand[1] + h;
       let y0: number;
-      if (stuck) y0 = tall ? top - 0x5320 : top - idiv(h, 8);
-      else if (tall) y0 = top - 0x14c80;
-      else {
-        let d = idiv(h, 2);
-        if (d >= 0x19000) d = idiv(h, 4) > 0x19000 ? idiv(h, 4) : 0x19000;
-        y0 = top - d;
-      }
+      if (stuck) y0 = top - idiv(h, 8);
+      else y0 = top - Math.max(idiv(h, 4), Math.min(idiv(h, 2), 0x19000));
       q.splice(0, 6, cand[0] - 0x4b00, y0, cand[2] - 0x4b00, cand[0] + 0x4b00, top, cand[2] + 0x4b00);
     } else {
-      q.splice(0, 6, cand[0] - 0x4b00, cand[1] - (tall ? 0xa640 : idiv(h, 4)), cand[2] - 0x4b00, cand[0] + 0x4b00, cand[1] + (tall ? 0x53200 : h * 2), cand[2] + 0x4b00);
+      q.splice(0, 6, cand[0] - 0x4b00, cand[1] - idiv(h, 4), cand[2] - 0x4b00, cand[0] + 0x4b00, cand[1] + h * 2, cand[2] + 0x4b00);
     }
     // solid objects with +0xAC & 0x8000000 (crates broken from below) not stood on this frame: the lowest bottom
     let objLow = NONE, hitObj = 0;
@@ -793,14 +792,18 @@ export class WorldCollision {
     q[2] = cand[2] - 0x2580;
     q[3] = cand[0] + 0x2580;
     q[5] = cand[2] + 0x2580;
-    q[4] = cand[1] + (tall ? 0x33f40 : idiv(h * 5, 4));
-    // FUN_8003D040: the lowest bottom of the class 0, 1 and 5 cells
+    q[4] = cand[1] + idiv(h * 5, 4);
+    // octree_cells_lowest_bottom (Crash 3 8003C04C): the lowest bottom of the class 0, 1, 5 and 6 cells
     let n = 0, low = 0x7fffffff;
+    this.lowBar = 0x7fffffff;
     for (const l of this.leaves) {
       const k = cls(l.v);
-      if ((k === 0 || k === 1 || k === 5) && WorldCollision.touches(l, q)) {
+      if ((k === 0 || k === 1 || k === 5 || k === 6) && WorldCollision.touches(l, q)) {
         n++;
-        if (l.y0 < low) low = l.y0;
+        if (l.y0 < low) {
+          low = l.y0;
+          if (k === 6 && low < this.lowBar) this.lowBar = low;
+        }
       }
     }
     let world = n ? low : NONE;
@@ -815,13 +818,14 @@ export class WorldCollision {
       // away from it
       ram.w32(hitObj + 0xa8, ram.r32(hitObj + 0xa8) | 0x80);
       ram.w32(obj + 0xa8, ram.r32(obj + 0xa8) | 0x80);
+      solids.contact(obj, null, hitObj, null); // (Crash 3)
       if (ram.r32(obj + 0x88) >= 0 || ram.r32(hitObj + 0x88) < 0) {
         const argv = this.rt.scratch(1);
         ram.w32(argv, 0x6400);
         this.rt.sendEvent(obj, hitObj, 0x1700, 1, argv);
         this.rt.releaseScratch(1);
       }
-      if (!(ram.r32(obj + 0x100) & 0x200000)) return objLow;
+      if (!(ram.r32(obj + 0x100) & 0x80000)) return objLow;
     }
     if (!swim && world > cand[1] + h) world = NONE;
     return world;
@@ -882,7 +886,7 @@ export class WorldCollision {
     for (;;) {
       let found = false, v = 0;
       for (let i = 0; i < ram.r32(h + 0x190); i++) {
-        if (!(ram.r32(h + 0x1b4 + 4 * i) & 4)) continue;
+        if (!(ram.r32(h + 0x1d4 + 4 * i) & 4)) continue;
         const z = this.rt.resolve(h + 0x194 + 4 * i);
         if (this.inOctree(z, p)) {
           found = true;
@@ -942,8 +946,7 @@ export class WorldCollision {
   /**
    * FUN_80028C48 (sub-op 1 for the player and its children): the floor under p (mode 1) or a solid object top within
    * 35000 across (objects with +0xAC & 0x40020000 = 0x20000), and from it the shade (+0x118) of the object's parent
-   * (FUN_8002890C: the table at 8005BB68 by the leaf's bits 10-13, or the object's own +0x118; + 0x18 without
-   * +0x100 & 0x10).
+   * (the table at Crash 3 8005C7D4 by the leaf's bits 10-13, or the object's own +0x118; + 0x20).
    */
   playerGround(obj: number, p: number[]): number {
     const rt = this.rt;
@@ -961,10 +964,11 @@ export class WorldCollision {
         if ((ram.r32(o + 0xac) & 0x40020000) !== 0x20000) continue;
         const b = this.solidBox(e);
         if (!(b[0] - 35000 <= x && x <= b[3] + 35000 && b[2] - 35000 <= z && z <= b[5] + 35000)) continue;
-        if (p[1] <= b[4] && b[1] <= p[1]) {
+        const under = idiv(b[4] + b[1], 2) <= y; // (Crash 3: its middle, not its top, is below the starting point)
+        if (p[1] <= b[4] && b[1] <= p[1] && under) {
           p[1] = b[4];
           hit = o;
-        } else if (best < b[4] && b[4] <= y) {
+        } else if (best < b[4] && under) {
           best = b[4];
           cand = o;
         }
@@ -979,11 +983,13 @@ export class WorldCollision {
       }
     }
     const parent = ram.r32(obj + 0x44);
+    // object_set_shade (Crash 3 80029B10): over nothing, the parent's zone may say (header +0x2CC)
     let value: number;
-    if (!found) value = ram.r32(0x8005c7d4 | 0);
+    const row = (i: number) => ram.r32((0x8005c7d4 | 0) + i * 4);
+    if (!found) value = ram.r32(this.header(ram.r32(parent + 0x18)) + 0x2cc) || row(0);
     else if (onObject) value = ram.r32(found + 0x118);
-    else value = ram.r32((0x8005c7d4 | 0) + ((found & 0x3c00) >> 10) * 4);
-    if (ram.r32(parent + 0xac) & 0x4000000) ram.w32(parent + 0x118, (ram.r32(parent + 0x100) & 0x10 ? 0 : 0x18) + value);
+    else value = row((found & 0x3c00) >> 10);
+    if (ram.r32(parent + 0xac) & 0x4000000) ram.w32(parent + 0x118, value + 0x20);
     return found;
   }
 
@@ -1088,15 +1094,14 @@ export class WorldCollision {
     const data = ram.r32(obj + 8);
     let stuck = (ram.r32(obj + 0xa8) & 0x100000) !== 0;
     for (let i = 0; i < 8 && stuck; i++) stuck = (ram.r32(data + 0x4c + 4 * i) & 0x100000) !== 0;
-    stuck = stuck && !(ram.r32(obj + 0x100) & 0x40000000);
     const c = this.ceilingScan(obj, cand, stuck);
-    const swim = ram.r32(obj + 0x100) & 0x40;
+    const swim = this.state(obj) === 2;
     const h = this.height(obj);
-    if (c !== NONE && c - 1 < cand[1] + h && !(ram.r32(obj + 0xa8) & 1)) {
+    if (c !== NONE && Math.min(c, this.lowBar) - 1 < cand[1] + h && !(ram.r32(obj + 0xa8) & 1)) {
       let y = c - h - 1;
       if (!swim) {
-        if (cur[1] < cand[1]) y = y < cur[1] ? cur[1] : y;
-        else y = y < cand[1] ? cand[1] : y;
+        y = Math.max(y, Math.min(cur[1], cand[1]));
+        if (this.lowBar < y + h) y = this.lowBar - h - 1; // a class 6 cell pushes the object all the way down
         cand[1] = y;
       } else {
         if (cand[1] < y) y = cand[1];
@@ -1132,15 +1137,9 @@ export class WorldCollision {
     const bottom = this.zoneBox(zone)[1] - ram.r32(ram.r32(obj + 8) + 0x34);
     if (cand[1] >= bottom) return;
     if (this.zoneFlags(zone) & 2 && ram.r32(obj + 0x108) !== 2) {
-      const level = ram.r32(ram.r32(0x80061044 | 0) + 8);
-      let event = 0x900, arg = 0x6400;
-      if ((level === 0x19 || level === 0x20 || level === 0x21) && !(this.currentZoneFlags() & 0x800)) {
-        event = 0x2100;
-        arg = ram.r32(C.waterLevel);
-      }
       const argv = rt.scratch(1);
-      ram.w32(argv, arg);
-      rt.sendEvent(0, obj, event, 1, argv);
+      ram.w32(argv, 0x6400);
+      rt.sendEvent(0, obj, 0x900, 1, argv);
       rt.releaseScratch(1);
       return;
     }
@@ -1164,7 +1163,8 @@ export class WorldCollision {
     // sideways moves snap to the wall map's cells
     cand[0] = r ? (r[0] - 16) * CELL + cur[0] : cur[0];
     cand[2] = r ? (r[1] - 16) * CELL + cur[2] : cur[2];
-    if ((tx !== 16 || tz !== 16) && r && r[0] === tx && r[1] === tz) ram.w32(obj + 0xa8, ram.r32(obj + 0xa8) | 0x100);
+    // +0xA8 0x100: a wall turned the move aside or stopped it
+    if ((tx !== 16 || tz !== 16) && ((r ? r[0] : 16) !== tx || (r ? r[1] : 16) !== tz)) ram.w32(obj + 0xa8, ram.r32(obj + 0xa8) | 0x100);
     this.ceilingStep(obj, cur, cand);
     this.zoneCheck(obj, cand);
     return cand;
@@ -1176,14 +1176,13 @@ export class WorldCollision {
     const ram = rt.ram;
     ram.w32(ram.r32(obj + 8) + 0x48, 0);
     const level = ram.r32(ram.r32(0x80061044 | 0) + 8);
-    const tallSteps = level === 0x17 || level === 0x1d || level === 0x22 || level === 0x25;
-    this.stepHeight = tallSteps && ram.r32(obj + 0x100) & 0x20000000 ? 0x27ac4 : 0xf424;
+    const tallSteps = level === 10 || level === 0x11;
+    this.stepHeight = tallSteps && ram.r32(obj + 0x100) & 0x2000000 ? 0x27ac4 : 0xf424;
     ram.w32(C.stepHeight, this.stepHeight);
     const pos = [0x60, 0x64, 0x68].map((o) => ram.r32(obj + o));
     const d = [...move];
     if (ram.r32(C.stuck) && [0, 1, 2].every((a) => Math.abs(ram.r32(C.stuckMove + 4 * a) - move[a]) < 10)) d[0] = d[2] = 0;
-    // FUN_80029D0C
-    holdInChannel(rt, obj, pos, d);
+    // collide_substeps
     const n = Math.max(idiv(Math.abs(d[0]), 0x6400), idiv(Math.abs(d[1]), 0x25800), idiv(Math.abs(d[2]), 0x6400)) + 1;
     let cur = pos;
     const done = [0, 0, 0];
@@ -1202,6 +1201,15 @@ export class WorldCollision {
       for (let a = 0; a < 3; a++) ram.w32(C.stuckMove + 4 * a, move[a]);
       ram.w32(C.stuck, 1);
     } else ram.w32(C.stuck, 0);
+    if ((d[0] || d[2]) && ram.r32(obj + 0xa8) & 0x100) {
+      // (Crash 3) along a wall the speed becomes that of the move left, none when it is over 89 degrees off the wanted one
+      const want = rt.atan2(move[0], move[2]) & 0xfff;
+      const went = rt.atan2(cur[0] - pos[0], cur[2] - pos[2]) & 0xfff;
+      const off = Math.abs(((want - went) << 20) >> 20);
+      const speed = off > 0x3f4 ? 0 : Math.imul(rt.solids.distanceXZ(pos, cur), 0x1e);
+      ram.w32(obj + 0x84, Math.imul(rt.sin(went) >> 4, speed) >> 8);
+      ram.w32(obj + 0x8c, Math.imul(rt.cos(went) >> 4, speed) >> 8);
+    }
     for (let a = 0; a < 3; a++) ram.w32(obj + 0x60 + 4 * a, cur[a]);
     if (!(ram.r32(obj + 0xa8) & 0x400)) return;
     // the event a cell left at +0x11C
@@ -1215,20 +1223,13 @@ export class WorldCollision {
       else rt.cameraMessage?.(0, [(0x100 << ((event - 0x4001d) & 31)) | 0]);
       return;
     }
-    let arg = 0x6400;
     if (event === 0x3000 || event === 0x3100) {
       rt.broadcast(0, event, 0, 0, 0);
       return;
     }
     if (event === 0x900 && ram.r32(obj + 0xa8) & 1) return;
-    if (event === 0x1f00 && this.solidFloor) return;
-    if (event === 0x4200) {
-      if (ram.r32(C.waterLevel) - 0x19000 <= ram.r32(obj + 0x64)) return;
-      ram.w32(obj + 0x11c, 0x2100);
-      arg = ram.r32(C.waterLevel);
-    }
     const argv = rt.scratch(1);
-    ram.w32(argv, arg);
+    ram.w32(argv, 0x6400);
     rt.sendEvent(0, obj, ram.r32(obj + 0x11c), 1, argv);
     rt.releaseScratch(1);
   }

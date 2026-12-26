@@ -18,7 +18,6 @@ export const P = {
   cameraRoll: 0x80065d04 | 0,
   lastPlayerPos: 0x8006aed8 | 0, // the player's position at the end of the previous physics step
   steerTable: 0x80060924 | 0,
-  collidePos: 0x800690dc | 0,
   pad0Magnitude: 0x800690e8 | 0,
   pad0Angle: 0x800690ec | 0,
   pad1Held: 0x800690f4 | 0,
@@ -261,8 +260,7 @@ export class ObjectPhysics {
     if (r(0xac) & 0x2000) w(0x6c, this.turn(r(0x6c), r(0x98), r(0x124), 0));
     this.frameModel(obj);
     this.transform(obj);
-    const entry = r(0xc);
-    if (ram.r32(ram.r32(entry + 0x10)) !== 5) w(0x58, 0);
+    w(0x58, 0);
     if (r(0xac) & 0x40) {
       const before = [r(0x60), r(0x64), r(0x68)];
       const step = [this.perFrame(r(0x84)), this.perFrame(r(0x88)), this.perFrame(r(0x8c))];
@@ -272,15 +270,12 @@ export class ObjectPhysics {
         w(0x68, r(0x68) + step[2]);
       } else {
         w(0x11c, 0xff);
+        // (in state 10 Crash 3 moves the object over the waves instead, 80044CA0: the jet ski, not ported yet)
+        if (r(0x100) >>> 28 === 10) rt.count("physics: state 10 on the waves (80044CA0)");
         // FUN_8002CAB8 points the wall map at the scratchpad and gool_scratchpad_setup puts GOOL's values back
         // afterwards; the port keeps its wall map outside RAM, so neither is needed
         this.collision.collide(obj, step);
         if (entryFlags & 0x2000000 && !(r(0xa8) & 1) && entryFlags & 1) w(0xa8, r(0xa8) | 0x2000000);
-        if (r(0xa8) & 0x40000) {
-          ram.w32(P.collidePos, r(0x60));
-          ram.w32(P.collidePos + 4, r(0x64));
-          ram.w32(P.collidePos + 8, r(0x68));
-        }
       }
       if (r(0xac) & 0x8000) {
         // the floor under the object from its path, followed by position (entity_path_eval 8001F054)
@@ -321,7 +316,7 @@ export class ObjectPhysics {
       const vy = r(0x88) + this.dt() * -4000;
       w(0x88, vy < -0x2ee000 ? -0x2ee000 : vy);
     }
-    if (r(0xac) & 0x10 && player && !this.far(obj, obj + 0x60, player + 0x60, 0x7d000, 0xaf000, 0x7d000)) {
+    if (r(0xac) & 0x10 && player && !this.far(obj, obj + 0x60, player + 0x60, ram.r32(0x8006921c | 0), ram.r32(0x80069220 | 0), ram.r32(0x80069224 | 0))) {
       // FUN_8002C324: the object's boxes go on the solid list for this frame: every box of its model frame, or one
       // around its position when its animation is not a model one
       const anim = r(0xe8);

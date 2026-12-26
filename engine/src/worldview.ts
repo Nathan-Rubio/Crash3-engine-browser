@@ -18,6 +18,8 @@ import type { LevelCarry } from "./gool/runtime.ts";
 import { FAR_KIND, SCREEN_DEPTH, forcedBlend, objectMesh, type ObjectDraw } from "./objmesh.ts";
 import { listedTriangles, type DrawLists } from "./slst.ts";
 import type { ParticleField } from "./effects.ts";
+import type { Ram } from "./ram.ts";
+import { drawShadow, shadowPairs } from "./shadow.ts";
 
 const FRAME = 1 / 30; // world animation runs on game frames, 30 per second
 const NEAR = 30, FAR = 300000;
@@ -1020,6 +1022,24 @@ export class WorldView {
     return crash;
   }
 
+  /** The silhouettes in the shadows' textures (shadow.ts), from the models as this frame has them. */
+  private drawShadows(ram: Ram, draws: ObjectDraw[]): void {
+    const gl = this.gl;
+    for (const { shadow, owner } of shadowPairs(ram)) {
+      const d = draws.find((o) => o.obj === owner && !o.quads);
+      if (!d) continue;
+      // the whole model, whatever the owner's render mode cuts off (the record's mode is set back to the plain one)
+      const mesh = this.objectGpu(d.clip ? { ...d, clip: null, key: d.key.replace(/:cut.*/, "") } : d);
+      const drawn = mesh.primitives && drawShadow(ram, shadow, owner, mesh.primitives.points, d.matrix);
+      const layer = drawn ? this.layers.get(drawn.at.tpag) : undefined;
+      if (!drawn || layer === undefined || !this.pages) continue;
+      const { x, y, width, height } = drawn.at;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.pages);
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, x, y, layer, width, height, 1, gl.RED_INTEGER, gl.UNSIGNED_BYTE, drawn.bytes);
+    }
+  }
+
   /** The object's mesh, built when it is not kept from an earlier frame. */
   private objectGpu(d: ObjectDraw): Gpu {
     let mesh = this.objectMeshes.get(d.key);
@@ -1401,6 +1421,7 @@ export class WorldView {
     gl.depthRange(0, 0.5);
     // render mode 12's reflections go in deeper depth slots than the floor (248(v1)): drawn before the world, the
     // floor's solid texels hide them and its see-through ones blend over them
+    if (this.player) this.drawShadows(this.player.runtime.ram, draws);
     if (!ordered) this.drawObjects(matrix, draws, "reflections");
     // everything solid first, then what shows through, as the game's far-to-near order comes out: a portal's rings
     // blend over the solid disc behind them, water over what is under it

@@ -22,6 +22,8 @@ export class R3000 {
   hi = 0;
   lo = 0;
   steps = 0;
+  /** The most instructions a block may run (tests of whole functions need more). */
+  maxSteps = MAX_STEPS;
   /** Allow absolute jumps (j, jal): off for GOOL blocks, on when a test runs a function of the executable itself. */
   absoluteJumps = false;
 
@@ -38,7 +40,7 @@ export class R3000 {
     let next = pc + 4;
     let loadReg = 0, loadValue = 0; // the load whose value arrives after the next instruction
     for (let n = 0; ; n++) {
-      if (n >= MAX_STEPS) throw new NativeFault(`native code at ${hex(pc)} ran ${MAX_STEPS} instructions`);
+      if (n >= this.maxSteps) throw new NativeFault(`native code at ${hex(pc)} ran ${this.maxSteps} instructions`);
       if (pc === RETURN_ADDRESS) {
         if (loadReg) r[loadReg] = loadValue;
         return;
@@ -116,6 +118,19 @@ export class R3000 {
         case 0x23: newLoad = rt; newValue = ram.r32((a + imm) | 0); break;
         case 0x24: newLoad = rt; newValue = ram.u8at((a + imm) | 0); break;
         case 0x25: newLoad = rt; newValue = ram.u16((a + imm) | 0); break;
+        case 0x22: case 0x26: { // lwl, lwr: part of an unaligned word, over what the register is about to hold
+          const at = (a + imm) | 0, s = (at & 3) * 8, m = ram.r32(at & ~3), old = loadReg === rt ? loadValue : b;
+          newLoad = rt;
+          if (op === 0x22) newValue = (m << (24 - s)) | (s === 24 ? 0 : old & (0xffffff >>> s));
+          else newValue = (m >>> s) | (s === 0 ? 0 : old & (-1 << (32 - s)));
+          break;
+        }
+        case 0x2a: case 0x2e: { // swl, swr
+          const at = (a + imm) | 0, s = (at & 3) * 8, m = ram.r32(at & ~3);
+          if (op === 0x2a) ram.w32(at & ~3, (b >>> (24 - s)) | (s === 24 ? 0 : m & (-1 << (s + 8))));
+          else ram.w32(at & ~3, (b << s) | (s === 0 ? 0 : m & (0xffffffff >>> (32 - s))));
+          break;
+        }
         case 0x28: ram.w8((a + imm) | 0, b & 0xff); break;
         case 0x29: ram.w16((a + imm) | 0, b); break;
         case 0x2b: ram.w32((a + imm) | 0, b); break;

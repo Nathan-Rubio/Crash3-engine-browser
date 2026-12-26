@@ -3,10 +3,9 @@
 //   node test/levelchange.ts <extracted folder> [script]
 // Runs a script of steps: `boot XX` opens level XX as the game's first level (game_globals_init), `run N` runs N
 // frames, `press B N` holds pad bits B for N frames; whenever the level asks for another one, it is opened at once
-// with what the old one carries. The default script plays a new game's warp room (level 02, spawn record 3: the first
-// hologram holds Crash in state 66, then lets him go), the title's LOAD GAME (level 3C to 02 at the save pad, record
-// 4), its NEW GAME (Start after its intro opens the game's intro, level 1C, whose X skips to the warp room, record 3) and the intro played to its end (Crash at home, playing). `expect XX` checks the
-// level by then, with Crash playing; `record N` the spawn record, `state N` Crash's GOOL state. Checks:
+// with what the old one carries. The default script plays a new game's warp room (level 02), the title's NEW GAME (level 3C
+// to the intro, level 28), the intro to its end (it opens the warp room, spawn record 1, with Crash playing) and level 1C.
+// `expect XX` checks the level by then, with Crash playing; `record N` the spawn record, `state N` Crash's GOOL state. Checks:
 // - no script faults; each switch opens a level that exists, with g_nextLevelId −1 after it
 // - the lasting globals survive a switch (the GOOL globals g[0]..g[160] other than the ones nsf_open / zdat_level_start
 //   / FUN_8002F228 set), and the box records (80069718)
@@ -126,9 +125,9 @@ const step = (held: number) => {
   frames++;
 };
 
-const steps = (script ?? "boot 02; record 3; run 200; state 66; run 1000; state 1; expect 02; " +
-  "boot 3C; run 860; press start 3; run 60; press down 2; run 20; press cross 3; run 160; expect 02; record 4; " +
-  "boot 3C; run 1500; press start 3; run 200; press cross 3; run 30; expect 02; record 3; run 200; state 66; boot 1C; run 2400; expect 1C")
+const steps = (script ?? "boot 02; run 400; state 1; expect 02; " +
+  "boot 3C; run 300; press start 3; run 200; press start 3; run 400; press cross 3; run 300; press cross 3; run 300; expect 28; " +
+  "run 5000; expect 02; record 1; state 1; boot 1C; run 2400; expect 1C")
   .split(";").map((s) => s.trim().split(/\s+/));
 for (const [what, a, b] of steps) {
   if (what === "boot") {
