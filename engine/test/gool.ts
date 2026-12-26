@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { G, GoolRuntime } from "../src/gool/runtime.ts";
 import { loadNsf } from "../src/nsf.ts";
 import { entryName } from "../src/nsf.ts";
-import { knownFault } from "./known.ts";
+import { cameraAtCrash, knownFault } from "./known.ts";
 
 const [dir, ...wanted] = process.argv.slice(2);
 if (!dir) {
@@ -72,6 +72,7 @@ for (const id of ids) {
       else refused++;
     }
     for (let f = 0; f < FRAMES; f++) {
+      cameraAtCrash(rt);
       rt.frame();
       for (const o of rt.objects()) {
         if (ram.r32(o + 4) !== 3) continue;

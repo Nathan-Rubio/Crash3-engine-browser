@@ -252,7 +252,7 @@ export class GameSound {
 
   /** Sounds only run while the game updates (g_updateMask 0x1000), or for objects that run through a pause. */
   private running(obj: number): boolean {
-    return (this.ram.r32(UPDATE_MASK) & 0x1000) !== 0 || (this.ram.r32(obj + 0x100) & 0x100000) !== 0;
+    return (this.ram.r32(UPDATE_MASK) & 0x1000) !== 0 || (this.ram.r32(obj + 0x100) & 0x40000) !== 0;
   }
 
   /** Draw kinds 6 and 7 (obj+0x120) are screen space: their sounds are not placed. Object 0 is taken as placed. */

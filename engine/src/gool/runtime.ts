@@ -21,6 +21,8 @@ import { CardPort } from "../memcard.ts";
 import { CardManager } from "./cardmanager.ts";
 import { StreamPool } from "./streams.ts";
 import { markInWater } from "./water.ts";
+import { Waves } from "./waves.ts";
+import type { ObjectLine } from "../effects.ts";
 
 // ---- addresses in SCUS_941.54 ----
 const EXE_BASE = 0x80010000 | 0;
@@ -171,6 +173,9 @@ export class GoolFault extends Error {}
 /** Objects kill themselves with -0x19; anything greater than -0xFF stops the caller (gool_object_update). */
 const stops = (code: number) => code > OK;
 
+/** Three zero words in the program (Crash 3 8005C1A4): the world's origin, for distances and headings. */
+const ORIGIN = 0x8005c1a4 | 0;
+
 export class GoolRuntime {
   readonly ram: Ram;
   readonly cpu = new R3000();
@@ -199,6 +204,9 @@ export class GoolRuntime {
   readonly card: CardManager;
   /** The picture streams (VIDO entries, opcodes 0x4A-0x4D): levels 02 and 3C. */
   readonly streams: StreamPool;
+  readonly waves: Waves;
+  /** The lines the objects drew this frame (opcode 0x51), for effects.ts. */
+  readonly lines: ObjectLine[] = [];
   readonly nsf: Nsf;
   private cstack = C_STACK_TOP;
   // the interpreter's registers (gool_interpret 8003A014): s0 object, s1 flags, s2 result, s3/s4 constants, s5 pc,
@@ -266,6 +274,7 @@ export class GoolRuntime {
     ram.w32(0x80067a30 | 0, 4);
     ram.w32(0x80067a1c | 0, 1);
     ram.w32(0x80067a2c | 0, 4);
+    this.waves = new Waves(ram, ram.r32(header + 8), G.player);
     this.physics = new ObjectPhysics(this);
     this.solids = new SolidObjects(this, this.physics);
     // zdat_level_start's demo part comes before level_preload_common_gool, whose fade in depends on g_gameMode
@@ -452,12 +461,12 @@ export class GoolRuntime {
       ram.w32(G.player, obj);
     } else {
       // with no free object, a spawn that may reclaim kills the first object (lists 0-7, parents first) with
-      // +0x100 & 0x80000 (gool_tree_find 80018BE4 with the test at 80019074, then FUN_80019E08 = kill with the event)
+      // +0x100 & 0x20000 (Crash 3; gool_tree_find 80019844 with the test at 80019CC0, then FUN_80019E08 = kill with the event)
       for (;;) {
         obj = this.takeFree();
         if (obj || !reclaim) break;
         let victim = 0;
-        for (let i = 0; i < 8 && !victim; i++) victim = this.treeFind(G.objectLists + 8 * i, (o) => (ram.r32(o + 0x100) & 0x80000) !== 0);
+        for (let i = 0; i < 8 && !victim; i++) victim = this.treeFind(G.objectLists + 8 * i, (o) => (ram.r32(o + 0x100) & 0x20000) !== 0);
         if (!victim) break;
         this.kill(victim, true);
       }
@@ -470,14 +479,19 @@ export class GoolRuntime {
     return r < -0xfe ? obj : r;
   }
 
-  /** gool_object_init 80019988. */
-  init(obj: number, type: number, subtype: number, argc: number, argv: number): number {
+  /**
+   * gool_object_init (Crash 3 8001A5C8). `entity`: the object comes from a level entity, whose fields are set already;
+   * its property 0x47 is the object's draw kind (+0x120).
+   */
+  init(obj: number, type: number, subtype: number, argc: number, argv: number, entity = false): number {
     const ram = this.ram;
     ram.w32(obj + 0x138, 0xffff);
-    for (const f of [0xb8, 0xf0, 0xf4, 0xf8]) ram.w32(obj + f, 0);
+    if (entity) ram.w32(obj + 0x120, this.propInt(ram.r32(obj + 0xf0), 0x47));
+    else for (const f of [0xb8, 0xf0, 0xf8, 0x120]) ram.w32(obj + f, 0);
+    ram.w32(obj + 0xf4, 0);
     ram.w32(obj, 1);
     for (let f = 0x84; f <= 0xa4; f += 4) ram.w32(obj + f, 0);
-    for (const f of [0x104, 0xec, 0xd8, 0xa8, 0xb0, 0xac, 0x108, 0x118, 0x110, 0x128, 0x120]) ram.w32(obj + f, 0);
+    for (const f of [0x104, 0xec, 0xd8, 0xa8, 0xb0, 0xac, 0x108, 0x118, 0x110, 0x128]) ram.w32(obj + f, 0);
     ram.w32(obj + 0x12c, -2);
     const parent = ram.r32(obj + 0x44);
     if (ram.r32(parent) === 1) {
@@ -496,7 +510,7 @@ export class GoolRuntime {
     if (type > 3 && (type < 6 || type === 0x1d)) ram.w32(obj + 0x18, 0);
     if (ram.r32(obj + 4) !== 3) return -0xe;
     const map = ram.r32(G.levelHeader) + 0x10 + type * 4;
-    if (ram.r32(map) >>> 0 === NULL_EID || type >= 0x40) return -0xe;
+    if (ram.r32(map) >>> 0 === NULL_EID || type >= 0x80) return -0xe;
     const entry = this.resolve(map);
     ram.w32(obj + 0x0c, entry);
     ram.w32(obj + 0x10, entry);
@@ -505,7 +519,7 @@ export class GoolRuntime {
     ram.w32(obj + 0x58, 0);
     ram.w32(obj + 0x50, 0);
     ram.w32(obj + 0x5c, 0);
-    ram.w32(obj + 0xb4, subtype);
+    ram.w32(obj + 0xb4, (type << 16) | subtype);
     ram.w32(obj + 0xe8, 0);
     ram.w32(obj + 0xd0, 0);
     ram.w32(obj + 0x54, ram.r32(G.playerObject));
@@ -516,7 +530,7 @@ export class GoolRuntime {
   }
 
   /**
-   * entity_spawn(zone, n) 80019098: spawns entity n of a zone entry (a RAM address from `zone()`): the player's
+   * entity_spawn(zone, n) (Crash 3 80019CE4): spawns entity n of a zone entry (a RAM address from `zone()`): the player's
    * entity goes to g_playerObject, others to a free object in list 3. Returns the object or an error code.
    */
   spawnEntity(zone: number, n: number): number {
@@ -527,7 +541,7 @@ export class GoolRuntime {
     const id = () => this.propInt(item, 0x9f);
     const isPlayer = () => type === 0 || (id() > 0 && id() < 5);
     if (isPlayer() && ram.r32(G.player)) return -0xe;
-    // boxes (type 0x22) stack: a box whose first path point is within 9 of the last box's, 100 higher, sits on it
+    // boxes (type 0x22) stack: a box whose first path point is less than 0x28 from the last box's, 400 higher, sits on it
     // (8006CDF0 the last box object, 8006CDF4 the height the stack is short of, 8006CDF8 the last box's entity)
     let below = 0;
     if (type === 0x22) {
@@ -535,8 +549,8 @@ export class GoolRuntime {
       let stacked = false;
       if (last) {
         const a = this.propFind(item, 0x4b, 0, 0), b = this.propFind(last, 0x4b, 0, 0);
-        stacked = Math.abs(ram.s16(a) - ram.s16(b)) <= 9 && Math.abs(ram.s16(a + 4) - ram.s16(b + 4)) <= 9 &&
-          Math.abs(ram.s16(a + 2) - (ram.s16(b + 2) + 100)) <= 9;
+        stacked = Math.abs(ram.s16(a) - ram.s16(b)) < 0x28 && Math.abs(ram.s16(a + 4) - ram.s16(b + 4)) < 0x28 &&
+          Math.abs(ram.s16(a + 2) - (ram.s16(b + 2) + 400)) < 0x28;
       }
       if (!stacked) {
         ram.w32(BOX.missing, 0x19000);
@@ -550,6 +564,11 @@ export class GoolRuntime {
       if (type === 0x22) ram.w32(BOX.missing, ram.r32(BOX.missing) + 0x19000); // a box left out of the stack
       return -0xe;
     }
+    // new in Crash 3: an entity with bit 0 of property 0x342 never comes; it is marked as done
+    if (this.propInt(item, 0x342) & 1) {
+      ram.w32(flags, ram.r32(flags) | 2);
+      return -0xe;
+    }
     let obj: number, list: number;
     if (isPlayer()) {
       obj = ram.r32(G.playerObject);
@@ -557,22 +576,27 @@ export class GoolRuntime {
       list = 6;
     } else {
       list = 3;
-      // as gool_object_spawn: with no free object, kill the first one with +0x100 & 0x80000 and try again
+      // as gool_object_spawn: with no free object, kill the first one with +0x100 & 0x20000 and try again
       for (;;) {
         obj = this.takeFree();
         if (obj) break;
         let victim = 0;
-        for (let i = 0; i < 8 && !victim; i++) victim = this.treeFind(G.objectLists + 8 * i, (o) => (ram.r32(o + 0x100) & 0x80000) !== 0);
+        for (let i = 0; i < 8 && !victim; i++) victim = this.treeFind(G.objectLists + 8 * i, (o) => (ram.r32(o + 0x100) & 0x20000) !== 0);
         if (!victim) return -0x16;
         this.kill(victim, true);
       }
     }
     this.link(obj, G.objectLists + 8 * list);
     ram.w32(obj + 4, 3);
+    // set before the object's first code runs (Crash 2 set them after it)
+    ram.w32(obj + 0xb8, id() << 8);
+    for (let i = 0; i < 8; i++) ram.w32(obj + 0x20 + 4 * i, 0);
+    ram.w32(obj + 0xf0, item);
+    ram.w32(obj + 0xf8, this.propCount(item, 0x4b) << 8);
     const args = this.local(1);
     const argv = this.propFind(item, 0xa4, 0, 0, args);
     if (!argv) ram.w32(args, 0);
-    const r = this.guard(obj, () => this.init(obj, type, this.propInt(item, 0xaa), ram.r32(args), argv));
+    const r = this.guard(obj, () => this.init(obj, type, this.propInt(item, 0xaa), ram.r32(args), argv, true));
     this.release(1);
     if (r === DONE && ram.r32(obj) === 0) return -0xe;
     if (r > -0xff) {
@@ -580,11 +604,7 @@ export class GoolRuntime {
       return r;
     }
     ram.w32(flags, ram.r32(flags) | 1);
-    ram.w32(obj + 0xb8, id() << 8);
-    ram.w32(obj + 0x18, ram.r32(zone + 8) === 0x11 ? ram.r32(G.currentZone) : zone);
-    for (let i = 0; i < 8; i++) ram.w32(obj + 0x20 + 4 * i, 0);
-    ram.w32(obj + 0xf0, item);
-    ram.w32(obj + 0xf8, this.propCount(item, 0x4b) << 8);
+    ram.w32(obj + 0x18, zone);
     this.pathEval(obj, 0, obj + 0x60);
     if (obj === ram.r32(G.player)) {
       // the spawn record's position (Crash 3 entity_spawn 80019CE4: level header +0x2E8)
@@ -600,7 +620,7 @@ export class GoolRuntime {
     }
     const header = ram.r32(ram.r32(obj + 0x0c) + 0x10);
     if (ram.r32(header + 4) === 0x300) this.link(obj, G.objectLists + 8 * 4);
-    if (ram.r32(header) === 0x22) {
+    if (ram.u16(obj + 0xb6) === 0x22) {
       // a box links to the one under it (+0x84 down, +0x88 up) and drops by the height of boxes missing from the
       // stack below it, unless its second spawn argument has 0x80000
       if (!argv || !(ram.r32(argv + 4) & 0x80000)) {
@@ -1081,9 +1101,20 @@ export class GoolRuntime {
 
   /** gool_object_change_state 8001C340. */
   changeState(obj: number, state: number, argc: number, argv: number): number {
+    // the game has no limit: two states that keep choosing each other would run its stack over
+    if (this.stateDepth >= 64) this.fault(`states that change into each other without end (${state})`);
+    this.stateDepth++;
+    try {
+      return this.enterState(obj, state, argc, argv);
+    } finally {
+      this.stateDepth--;
+    }
+  }
+  private stateDepth = 0;
+  private enterState(obj: number, state: number, argc: number, argv: number): number {
     const ram = this.ram;
     const pending = ram.r32(obj + 0xd0);
-    if (state === 0xff || ram.r32(obj + 0xac) & 0x10000000) return -0xe;
+    if (state === 0xff) return -0xe;
     ram.w32(obj + 0x1c, state);
     const type = ram.r32(obj + 0x0c);
     const desc = ram.r32(type + 0x20) + state * 16;
@@ -1122,7 +1153,8 @@ export class GoolRuntime {
   /** gool_send_event(sender, target, event, argc, argv) 8001CC10. */
   sendEvent(sender: number, target: number, event: number, argc: number, argv: number): number {
     const ram = this.ram;
-    if (!target) {
+    // Crash 3 (8001DB38): nothing for an object that is gone, nor for an event its type has no slot for
+    if (!target || ram.r32(target) === 0 || event >> 8 >= ram.r32(ram.r32(ram.r32(target + 0x0c) + 0x10) + 0x10)) {
       if (sender) ram.w32(sender + 0xd4, 0);
       return OK;
     }
@@ -1147,7 +1179,7 @@ export class GoolRuntime {
     }
     if (stops(r)) {
       const type = ram.r32(target + 0x0c);
-      state = event >> 8 < ram.r32(ram.r32(type + 0x10) + 0x10) ? ram.u16(ram.r32(type + 0x1c) + (event >> 8) * 2) : 0xff;
+      state = ram.u16(ram.r32(type + 0x1c) + (event >> 8) * 2);
       if (sender) ram.w32(sender + 0xd4, state !== 0xff ? 1 : 0);
       if (state & 0x8000) {
         ram.w32(target + 0x11c, event);
@@ -1163,7 +1195,7 @@ export class GoolRuntime {
     const flags = ram.r32(ram.r32(ram.r32(target + 0x0c) + 0x20) + state * 16);
     let hit = mask & flags;
     const effect = ram.r32(target + 0x108);
-    if (target === ram.r32(G.player) && ((effect - 3) >>> 0 < 2 || effect === 2)) hit = (mask | 0x1002) & flags;
+    if (target === ram.r32(G.player) && ((effect - 3) >>> 0 < 2 || effect === 2)) hit = (mask | 0x402) & flags;
     if (hit === 0) {
       ram.w32(target + 0x11c, event);
       if (event === 0x1800 || event === 0x1900) ram.w32(target + 0xa8, ram.r32(target + 0xa8) | 0x10000);
@@ -1175,8 +1207,8 @@ export class GoolRuntime {
   }
 
   /**
-   * FUN_8001CEDC, the per-object step of gool_broadcast_event 8001D194 and gool_send_event_ex? 8001D1E0:
-   * `rec` = [sender, event, argc, kind, count, argv]. Kinds 1-5 test collision between the objects first.
+   * gool_event_step (Crash 3 8001DDF4), the per-object step of gool_broadcast_event 8001E34C and gool_send_event_ex
+   * 8001E3BC: `rec` = [sender, event, argc, kind, sent, taken, argv]. Kinds 1-6 test collision between the objects first.
    */
   private eventStep(obj: number, rec: number): void {
     const ram = this.ram;
@@ -1202,14 +1234,17 @@ export class GoolRuntime {
       case 1: {
         // the object's box overlaps the sender's
         if (kind === 4 && category() !== 0x300 && category() !== 0x400) return;
+        if (obj === sender) return;
+        if (kind === 1) {
+          // only solid objects; the one the sender stands on or touches gets the event without a test
+          if (!(ram.r32(obj + 0xac) & 0x10)) return;
+          if (ram.r32(sender + 0x58) === obj) break;
+        }
         const a = solids.register(obj, -2);
-        const b = solids.register(sender, -2);
         if (!a) return;
-        let hit = false;
-        // a sender without a box: the game tests against whatever is at address 8 (kernel memory)
-        if (!b) this.count("event selector 1/4: the sender has no box (the game reads address 8)");
-        else hit = boxesOverlap(solids.box8(a), solids.box8(b));
-        solids.pop();
+        const b = solids.register(sender, -2);
+        const hit = b !== 0 && boxesOverlap(solids.box8(a), solids.box8(b));
+        if (b) solids.pop();
         solids.pop();
         if (!hit) return;
         break;
@@ -1232,9 +1267,33 @@ export class GoolRuntime {
         }
         break;
       }
+      case 6: {
+        // new in Crash 3 (shots): enemies near the sender with any of their model's boxes on the way it moves this
+        // frame, in 16 steps
+        if (category() !== 0x300) return;
+        const pos = [0x60, 0x64, 0x68].map((o) => ram.r32(sender + o));
+        const reach = [0xc8000, 0x12c000, 0xc8000];
+        if (pos.some((v, i) => Math.abs((ram.r32(obj + 0x60 + 4 * i) - v) | 0) > reach[i])) return;
+        const anim = ram.r32(obj + 0xe8);
+        const parts = anim && ram.u8at(anim) === 1 ? ram.r32(ram.r32(ram.r32(obj + 8) + 0x20) + 0x14) : 1;
+        const step = [0x84, 0x88, 0x8c].map((o) => Math.trunc(ram.r32(sender + o) / 16));
+        let hit = false;
+        for (let i = 0; i < parts; i++) {
+          const e = solids.register(obj, i);
+          if (!e) return;
+          for (let k = 0; k < 16 && !hit; k++) hit = pointInBox(pos.map((v, a) => v + step[a] * k), solids.box8(e));
+          solids.pop();
+        }
+        if (!hit) return;
+        break;
+      }
     }
     ram.w32(rec + 16, ram.r32(rec + 16) + 1);
-    this.sendEvent(ram.r32(rec), obj, ram.r32(rec + 4), ram.r32(rec + 8), ram.r32(rec + 20));
+    this.sendEvent(sender, obj, ram.r32(rec + 4), ram.r32(rec + 8), ram.r32(rec + 24));
+    if (sender && ram.r32(sender + 0xd4)) {
+      ram.w32(rec + 20, ram.r32(rec + 20) + 1);
+      if (sender === ram.r32(G.player) && ram.r32(rec + 4) === 0x2e00) ram.w32(obj + 0xac, ram.r32(obj + 0xac) & ~0x10);
+    }
   }
   /** FUN_80018B50: children first, then the object. */
   private treePost(obj: number, rec: number): void {
@@ -1254,16 +1313,18 @@ export class GoolRuntime {
     }
   }
   broadcast(sender: number, event: number, kind: number, argc: number, argv: number): void {
-    const rec = this.local(6);
-    [sender, event, argc, kind, 0, argv].forEach((v, i) => this.ram.w32(rec + 4 * i, v));
+    const rec = this.local(7);
+    [sender, event, argc, kind, 0, 0, argv].forEach((v, i) => this.ram.w32(rec + 4 * i, v));
     for (let i = 0; i < 8; i++) this.listPost(G.objectLists + 8 * i, rec);
-    this.release(6);
+    if (sender) this.ram.w32(sender + 0xd4, this.ram.r32(rec + 20)); // how many took it
+    this.release(7);
   }
   sendEventEx(sender: number, target: number, event: number, kind: number, argc: number, argv: number): void {
-    const rec = this.local(6);
-    [sender, event, argc, kind, 0, argv].forEach((v, i) => this.ram.w32(rec + 4 * i, v));
+    const rec = this.local(7);
+    [sender, event, argc, kind, 0, 0, argv].forEach((v, i) => this.ram.w32(rec + 4 * i, v));
     this.listPost(target, rec);
-    this.release(6);
+    if (sender) this.ram.w32(sender + 0xd4, this.ram.r32(rec + 20));
+    this.release(7);
   }
 
   // ---- the frame (gool_update_all 8001C29C, gool_object_update 8001C718) ----
@@ -1275,9 +1336,18 @@ export class GoolRuntime {
     // gool_scratchpad_setup 80019F08: dt (the previous frame's: 0x22, or what a demo recorded) clamped to 0x66
     ram.w32(SP.dt, Math.min(ram.r32(ram.r32(P.prevFrame) + 0x18) >>> 0, 0x66));
     ram.w32(SP.timer, ram.r32(G.gameTimer));
+    this.waves.step(ram.r32(G.gameTimer)); // main_loop: the water is drawn before gool_update_all
+    this.lines.length = 0;
     ram.w32(SP.globals, G.globals);
     for (let i = 0; i < 0x52; i++) ram.w32(SP.tableCopy + 4 * i, ram.r32(G.opcodeTable + 4 * i));
     ram.w32(SP.table, SP.tableCopy);
+    // new in Crash 3 (8001D16C): how far from Crash things are solid, by his state's class (+0x100 >> 28)
+    const crash = ram.r32(G.player);
+    const how = crash ? ram.r32(crash + 0x100) >>> 28 : 0;
+    const far = how === 8 ? 0x9c4000 : how === 0xd ? 0x1f4000 : 0;
+    ram.w32(0x80069220 | 0, far || 0xaf000);
+    ram.w32(0x80069224 | 0, far || 0x96000);
+    ram.w32(0x8006921c | 0, far || 0x96000);
     this.solids.reset(); // gool_frame_reset? 8002CA98
     this.drawn = [];
     if (ram.r32(G.player)) {
@@ -1609,7 +1679,7 @@ export class GoolRuntime {
     }
     return r;
   }
-  /** gool_object_update 8001C718 (update half; the draw half is the renderer's). */
+  /** gool_object_update (Crash 3 8001D674) (update half; the draw half is the renderer's). */
   update(obj: number, run: number): number {
     const ram = this.ram;
     if (ram.r32(obj + 4) !== 3) return OK;
@@ -1617,8 +1687,8 @@ export class GoolRuntime {
     const mask = ram.r32(G.updateMask);
     let on = mask & 8;
     if (on) {
-      if (ram.r32(obj + 0x100) & 0x100000) run = 1;
-      if ((ram.r32(obj + 0xac) & 0x2000000 || ram.r32(obj + 0x100) & 0x20000) && mask & 0x8000) on = 1;
+      if (ram.r32(obj + 0x100) & 0x40000) run = 1;
+      if ((ram.r32(obj + 0xac) & 0x2000000 || ram.r32(obj + 0x100) & 0x8000) && mask & 0x8000) on = 1;
       else {
         const category = ram.r32(ram.r32(ram.r32(obj + 0x0c) + 0x10) + 4);
         if (category === 0x100) on = mask & 0x20;
@@ -1629,12 +1699,7 @@ export class GoolRuntime {
     }
     ram.w32(G.currentObject, obj);
     if (run && on) {
-      if (ram.r32(obj + 0xac) & 0x10000000 && ram.r32(obj + 0xe4) !== 0) {
-        const left = ram.r32(obj + 0xe4) - 1;
-        ram.w32(obj + 0xe4, left);
-        if (left === 0) ram.w32(obj + 0xac, ram.r32(obj + 0xac) & ~0x10000000);
-        this.physics.transform(obj); // gool_object_transform 8001AA80
-      } else {
+      {
         ram.w32(obj + 0xdc, ram.r32(G.frameCount));
         // the position and rotation before this frame's code, for a platform carrying what stands on it (the game
         // saves them only for +0xAC & 0x10 and leaves its stack as it was otherwise)
@@ -1646,7 +1711,7 @@ export class GoolRuntime {
           if (stops(r)) return r;
         }
         const wait = ram.r32(ram.r32(obj + 0xbc) - 4);
-        if (wait >>> 24 <= (ram.r32(G.frameCount) - (wait & 0xffffff)) >>> 0) {
+        if (wait >>> 24 < 2 || wait >>> 24 <= (ram.r32(G.frameCount) - (wait & 0xffffff)) >>> 0) {
           ram.w32(obj + 0xbc, ram.r32(obj + 0xbc) - 4);
           const r = this.interpret(obj, 4, 0);
           if (stops(r)) return r;
@@ -1668,17 +1733,21 @@ export class GoolRuntime {
     const mask = ram.r32(G.updateMask);
     if (!(mask & 4)) return false;
     let on = 0;
-    if ((ram.r32(obj + 0xac) & 0x2000000 || ram.r32(obj + 0x100) & 0x20000) && mask & 0x4000) on = 1;
+    if ((ram.r32(obj + 0xac) & 0x2000000 || ram.r32(obj + 0x100) & 0x8000) && mask & 0x4000) on = 1;
     else {
       const category = ram.r32(ram.r32(ram.r32(obj + 0x0c) + 0x10) + 4);
       if (category === 0x100) {
         // the player's category: effect 4 blinks it, every other frame (unless paused)
         if (mask & 0x10) on = ram.r32(G.gameTimer) & 1 || ram.r32(G.paused) || ram.r32(obj + 0x108) !== 4 ? 1 : 0;
-      } else if (category === 0x200) on = mask & 0x200;
+      } else if (category === 0x200) {
+        on = mask & 0x200;
+        // while the pause screen is up (g[12]) the HUD goes, but for what runs through a pause
+        if (!run && !(ram.r32(obj + 0x100) & 0x40000) && ram.r32(0x80068f28 | 0) !== 0) return false;
+      }
       else if (category === 0x300 || category === 0x500 || category === 0x600) on = mask & 0x40;
       else if (category === 0x400 || category === 0x900) on = mask & 0x800;
     }
-    if (!run && !(mask & 0x8000000) && !(ram.r32(obj + 0x100) & 0x100000)) on = 0;
+    if (!run && !(mask & 0x8000000) && !(ram.r32(obj + 0x100) & 0x40000)) on = 0;
     return on !== 0;
   }
 
@@ -1780,6 +1849,19 @@ export class GoolRuntime {
   private pushS(v: number): void {
     this.ram.w32(this.s6, v);
     this.s6 += 4;
+  }
+
+  /** 0x50 gool_op_vector_angles (Crash 3 800389C8): the pitch and yaw of the vector in operand B, to operand A. */
+  vectorAngles(obj: number, w: number): void {
+    const ram = this.ram;
+    const out = this.refC(obj, w >>> 12);
+    const v = this.refC(obj, w);
+    const x = ram.r32(v), z = ram.r32(v + 8);
+    const ax = Math.abs(x) >> 8, az = Math.abs(z) >> 8;
+    ram.w32(out + 4, this.atan2(x, z));
+    const flat = this.sqrt((Math.imul(ax, ax) + Math.imul(az, az)) >>> 0) << 8;
+    ram.w32(out, 0x400 - this.atan2(ram.r32(v + 4), flat));
+    ram.w32(out + 8, 0);
   }
 
   /** gool_operand_ref_c 80036D0C (handlers outside the interpreter): obj fields hold sp / fp. */
@@ -2110,6 +2192,23 @@ export class GoolRuntime {
           this.streams.draw(stream, rec, ram.r32(frame), ram.r32(flags));
         }); break;
         case 0x4e: { const a = A(), b = B(); this.s6 -= 4; ram.w32(b + (a >>> 8) * 4, ram.r32(this.s6)); break; }
+        // Crash 3's three new opcodes (its addresses). 0x4F gool_op_waves_height 800388C8: the height of the waves at the
+        // position in operand B, and their slope to operand A (none when A gives no address)
+        case 0x4f: callA(() => {
+          const slope = this.refC(obj, w >>> 12);
+          const pos = this.refC(obj, w);
+          this.push(obj, this.waves.heightAt(slope, pos, (v) => this.sqrt(v)));
+        }); break;
+        case 0x50: callA(() => this.vectorAngles(obj, w)); break;
+        // 0x51 (80039C78): a line between two points (x.8), coloured from end to end, that adds to what is behind it
+        case 0x51: {
+          const a = this.ref(w >>> 12, 28);
+          const b = this.ref(w, 24);
+          const point = (p: number) => [0, 4, 8].map((o) => ram.r32(p + o) >> 8);
+          const color = (at: number) => ram.u8at(obj + at) | (ram.u8at(obj + at + 2) << 8) | (ram.u8at(obj + at + 4) << 16);
+          this.lines.push({ a: point(a), b: point(b), colors: [color(0x28), color(0x34)], slot: ram.r32(obj + 0x118) });
+          break;
+        }
         default:
           this.fault(`opcode ${op.toString(16)} not ported`);
       }
@@ -2285,7 +2384,7 @@ export class GoolRuntime {
     }
     let mask = ram.r32(obj + 0xb0);
     const effect = ram.r32(obj + 0x108);
-    if ((effect - 3) >>> 0 < 2 || effect === 2) mask |= 0x1002;
+    if ((effect - 3) >>> 0 < 2 || effect === 2) mask |= 0x402;
     let r = 0;
     const state = w & 0x3ff;
     if ((mask & ram.r32(ram.r32(ram.r32(obj + 0x0c) + 0x20) + state * 16)) === 0) {
@@ -2478,18 +2577,19 @@ export class GoolRuntime {
       }
       case 3: case 6: {
         // vertex *p >> 8 of the linked object's model frame (3 bytes each after the frame's boxes; the frame in
-        // between averaged in), then turned as the model is: sub-op 3 by transform_local_point 8001E8E4 with the
-        // angles at 80010804 and the model's scale, sub-op 6 by the object's matrix (FUN_8001E9EC)
+        // between averaged in): sub-op 3 by transform_local_point (Crash 3 8001FFF0) with the model's scale, not turned;
+        // sub-op 6 by the object's matrix (800200C8), plus the frame's own offset (+8), scaled as the model and the
+        // object are
         const link = ram.r32(obj + 0x40 + ((w >>> 19) & 0x1c));
         const anim = ram.r32(link + 0xe8);
         if (!anim || ram.u8at(anim) !== 1) break;
         const data = ram.r32(link + 8);
         const vertex = (f: number) => {
-          const b = f + (ram.r32(p) >>> 8) * 3 + ram.r32(f + 0xc) * 0x28 + 0x18;
+          const b = f + (ram.r32(p) >>> 8) * 3 + ram.r32(f + 0x14) * 0x28 + 0x1c;
           return [
-            (ram.s16(f) + ram.u8at(b) * 4) * 0x100,
-            (ram.s16(f + 2) + ram.u8at(b + 2) * 4) * 0x100,
-            (ram.r32(f + 4) + ram.u8at(b + 1) * 4) * 0x100,
+            (ram.s16(f) + ram.u8at(b) * 0x20) * 0x100,
+            (ram.s16(f + 2) + ram.u8at(b + 2) * 0x20) * 0x100,
+            (ram.r32(f + 4) + ram.u8at(b + 1) * 0x20) * 0x100,
           ];
         };
         const f0 = ram.r32(data + 0x20), f1 = ram.r32(data + 0x24);
@@ -2501,21 +2601,28 @@ export class GoolRuntime {
         const pos = [ram.r32(link + 0x60), ram.r32(link + 0x64), ram.r32(link + 0x68)];
         let out: number[];
         if (sub === 3) {
-          const angles = [0, 4, 8].map((o) => ram.r32(crash2(0x80010804) + o));
           const sc = ram.r32(ram.r32(data + 0x28) + 0x10);
-          out = this.physics.localPoint(local, pos, angles, [ram.r32(sc), ram.r32(sc + 4), ram.r32(sc + 8)]);
+          out = this.physics.localPoint(local, pos, [0, 0, 0], [ram.r32(sc), ram.r32(sc + 4), ram.r32(sc + 8)]);
         } else {
-          // FUN_8001E9EC: the point / 16 (toward zero) through the s16 matrix at the data block (mat3_apply), × 16
+          // the point >> 4 through the s16 matrix at the data block (mat3_apply), × 16
           const m = [0, 1, 2].map((i) => [0, 1, 2].map((j) => ram.s16(data + 2 * (3 * i + j))));
-          const r = gteRotate(m, local.map((x) => Math.trunc(x / 16)));
-          out = r.map((x, i) => (Math.imul(x, 16) + pos[i]) | 0);
+          const r = gteRotate(m, local.map((x) => x >> 4));
+          const sc = ram.r32(ram.r32(data + 0x28) + 0x10);
+          const shift = (f: number) => [ram.s16(f + 8), ram.s16(f + 0xa), ram.r32(f + 0xc)];
+          const a = shift(f0), b = shift(f1);
+          out = r.map((x, i) => {
+            const by = Math.imul(ram.r32(sc + 4 * i), ram.r32(link + 0x78 + 4 * i)) >> 12;
+            const moved = f0 === f1 ? Math.imul(a[i], by) >> 4 : Math.imul(a[i] + b[i], by) >> 5;
+            return (Math.imul(x, 16) + pos[i] + moved) | 0;
+          });
         }
         for (let i = 0; i < 3; i++) ram.w32(v + 4 * i, out[i]);
         break;
       }
       case 4: case 5: {
-        // transform_local_point 8001E8E4: the point (two popped words and *p) turned and moved by the object's angles
-        // (sub-op 4: +0x6C and scale +0x78; sub-op 5: +0x90, no scale) about vector A, into vector B
+        // sub-op 5: transform_local_point (Crash 3 8001FFF0), the point (two popped words and *p) turned by the angles
+        // at +0x90 about vector A, into vector B. Sub-op 4 (new in Crash 3): the point *p ahead of the linked object,
+        // by its pitch and yaw; the two popped words are not used
         const z = ram.r32(p);
         let sp = ram.r32(obj + 0xbc) - 4;
         const y = ram.r32(sp);
@@ -2523,7 +2630,17 @@ export class GoolRuntime {
         const x = ram.r32(sp);
         ram.w32(obj + 0xbc, sp);
         const r3 = (o: number) => [ram.r32(obj + o), ram.r32(obj + o + 4), ram.r32(obj + o + 8)];
-        const out = this.physics.localPoint([x, y, z], [ram.r32(v), ram.r32(v + 4), ram.r32(v + 8)], sub === 4 ? r3(0x6c) : r3(0x90), sub === 4 ? r3(0x78) : null);
+        let out: number[];
+        if (sub === 4) {
+          const link = ram.r32(obj + 0x40 + ((w >>> 19) & 0x1c));
+          const pitch = -ram.r32(link + 0x6c) | 0, yaw = ram.r32(link + 0x70);
+          const flat = Math.imul(z >> 2, this.cos(pitch)) >> 12;
+          out = [
+            ((Math.imul(flat, this.sin(yaw)) >> 10) + ram.r32(link + 0x60)) | 0,
+            ((Math.imul(z >> 2, this.sin(pitch)) >> 10) + ram.r32(link + 0x64)) | 0,
+            ((Math.imul(flat, this.cos(yaw)) >> 10) + ram.r32(link + 0x68)) | 0,
+          ];
+        } else out = this.physics.localPoint([x, y, z], [ram.r32(v), ram.r32(v + 4), ram.r32(v + 8)], r3(0x90), null);
         const b = obj + ((w >>> 15) & 7) * 12 + 0x60;
         for (let i = 0; i < 3; i++) ram.w32(b + 4 * i, out[i]);
         break;
@@ -2597,7 +2714,7 @@ export class GoolRuntime {
     for (let i = 0; i < 3; i++) ram.w32(b + 4 * i, p[i]);
   }
 
-  /** gool_op_misc 80037698 (opcode 0x1C). */
+  /** gool_op_misc (Crash 3 80035D08) (opcode 0x1C). */
   private misc(obj: number, w: number): void {
     const ram = this.ram;
     let p: number;
@@ -2613,16 +2730,24 @@ export class GoolRuntime {
     const flagsOf = (v: number) => G.entityFlags + 4 * (v >>> 8);
     switch (sub) {
       case 1: case 6: {
-        let a = sub === 6 ? p : obj + 0x60;
-        let b = link() + 0x60;
-        if (arg & 2) {
-          const t = this.local(6);
-          ram.w32(t, ram.r32(a)); ram.w32(t + 8, ram.r32(a + 8));
-          ram.w32(t + 12, ram.r32(b)); ram.w32(t + 20, ram.r32(b + 8));
-          a = t; b = t + 12;
-          this.pushC(obj, arg & 1 ? this.distanceExact(a, b) : this.distance(a, b));
-          this.release(6);
-        } else this.pushC(obj, arg & 1 ? this.distanceExact(a, b) : this.distance(a, b));
+        // distances from p (sub-op 6) or the object to the linked object, or to the origin (bit 3): 0 / 4 about, 1
+        // exact, and over the ground: 2 / 6 about, 3 exact, 7 exact for long ways (whole 0x10000s); 5 pushes nothing
+        const a = sub === 6 ? p : obj + 0x60;
+        const b = arg & 8 ? ORIGIN : link() + 0x60;
+        const kind = arg & 7;
+        if (kind === 0 || kind === 4) this.pushC(obj, this.distance(a, b));
+        else if (kind === 1) this.pushC(obj, this.distanceExact(a, b));
+        else if (kind === 3) this.pushC(obj, this.distanceXZ(a, b));
+        else if (kind !== 5) {
+          const dx = (ram.r32(a) - ram.r32(b)) | 0, dz = (ram.r32(a + 8) - ram.r32(b + 8)) | 0;
+          if (kind === 7) {
+            const x = dx >> 16, z = dz >> 16;
+            this.pushC(obj, this.sqrt((Math.imul(x, x) + Math.imul(z, z)) >>> 0) << 16); // 80031D4C
+          } else {
+            const x = Math.abs(dx), z = Math.abs(dz); // 80031B50
+            this.pushC(obj, x < z ? z + (x >> 2) : x + (z >> 2));
+          }
+        }
         break;
       }
       case 2:
@@ -2630,7 +2755,7 @@ export class GoolRuntime {
           // FUN_80031298: the angle from the linked object to p in the x-y plane (side views)
           const l = link() + 0x60;
           this.pushC(obj, this.atan2(ram.r32(p) - ram.r32(l), ram.r32(p + 4) - ram.r32(l + 4)) & 0xfff);
-        } else this.pushC(obj, this.heading(link() + 0x60, p));
+        } else this.pushC(obj, this.heading(arg & 1 ? ORIGIN : link() + 0x60, p));
         break;
       case 3: this.pushC(obj, ram.r32((ram.r32(p) >>> 8) * 4 + link() + 0x40)); break;
       case 4: {
@@ -2641,9 +2766,32 @@ export class GoolRuntime {
         break;
       }
       case 5: {
-        let d = (this.heading(obj + 0x60, link() + 0x60) - (ram.r32(obj + 0x70) & 0xfff)) | 0;
-        if ((d < 0 ? -d : d) > 0x7ff) d = -d & 0xfff;
-        this.pushC(obj, d);
+        // changed in Crash 3: the vector at p gets the popped length (bit 0: over the ground only, y stays)
+        const sp = ram.r32(obj + 0xbc) - 4;
+        ram.w32(obj + 0xbc, sp);
+        const want = ram.r32(sp) >> 8;
+        const x = ram.r32(p) >> 8, y = ram.r32(p + 4) >> 8, z = ram.r32(p + 8) >> 8;
+        let len: number;
+        if (arg & 1) len = this.sqrt((Math.imul(x, x) + Math.imul(z, z)) >>> 0);
+        else {
+          len = this.sqrt((Math.imul(x, x) + Math.imul(y, y) + Math.imul(z, z)) >>> 0);
+          ram.w32(p + 4, len === 0 ? 0 : Math.trunc(Math.imul(y, want) / len) << 8);
+        }
+        let nx = 0, nz = 0;
+        if (want < 0x11) {
+          if (len !== 0) {
+            nx = Math.trunc(Math.imul(ram.r32(p), want) / len);
+            nz = Math.trunc(Math.imul(ram.r32(p + 8), want) / len);
+          }
+        } else {
+          len >>= 4;
+          if (len !== 0) {
+            nx = Math.trunc(Math.trunc(Math.imul(x, want) / 16) / len) << 8;
+            nz = Math.trunc(Math.trunc(Math.imul(z, want) / 16) / len) << 8;
+          }
+        }
+        ram.w32(p, nx);
+        ram.w32(p + 8, nz);
         break;
       }
       case 7: {
@@ -2705,8 +2853,8 @@ export class GoolRuntime {
         this.solids.pop();
         break;
       }
-      case 15: // the memory card commands (FUN_8003670C) with the operand's value; the result in obj+0xD4
-        ram.w32(obj + 0xd4, this.card.command((w >>> 15) & 0x1f, ram.r32(p)));
+      case 15: // the memory card commands and the records (Crash 3 80017CA8); the result in obj+0xD4
+        ram.w32(obj + 0xd4, this.cardCommand(obj, (w >>> 15) & 0x1f, ram.r32(p)));
         break;
     }
   }
@@ -2788,7 +2936,7 @@ export class GoolRuntime {
       const shielded = (effect - 3) >>> 0 < 2 || effect === 2;
       if (state !== 0xff) {
         if (!(state & 0x8000)) {
-          const mask = ram.r32(o + 0xb0) | (shielded ? 0x1002 : 0);
+          const mask = ram.r32(o + 0xb0) | (shielded ? 0x402 : 0);
           if (mask & ram.r32(ram.r32(type + 0x20) + state * 16)) return;
         } else if (event === 0xf00) {
           // ask the object's handler (FUN_8001D22C with the argument 0x100); it answers in self+0xD8
@@ -2801,9 +2949,9 @@ export class GoolRuntime {
         }
       } else if (event === 0x300 && !shielded && !(ram.r32(o + 0xb0) & 2)) {
         take = true;
-      } else if (event === 0xa00 && !(ram.r32(o + 0x100) & 0x800)) {
+      } else if (event === 0xa00 && !(ram.r32(o + 0x100) & 0x200)) {
         take = true;
-      } else if (event !== 0x1d00 || ram.r32(o + 0x100) & 0x2000000) return;
+      } else if (event !== 0x1d00 || ram.r32(o + 0x100) & 0x800000) return;
     }
     if (take) {
       best.obj = o;
@@ -2854,13 +3002,13 @@ export class GoolRuntime {
   /** Game commands (misc sub-op 12, bits 15-19). */
   /**
    * FUN_80019E28(zone) / FUN_80019D30: the objects in `zone` not spawned from an entity (+0xB8 = 0), without +0xAC &
-   * 0x1000000 and +0x100 & 0x40000, get event 0x1A00 and die if still there (or 800608D0 = −1).
+   * 0x1000000 and +0x100 & 0x10000 (Crash 3), get event 0x1A00 and die if still there (or 800608D0 = −1).
    */
   private killLoose(z: number): void {
     const ram = this.ram;
     this.listsWalkPost((o) => {
       if (ram.r32(o + 0xb8) || !ram.r32(o) || ram.r32(o + 0x18) !== z) return;
-      if (ram.r32(o + 0xac) & 0x1000000 || ram.r32(o + 0x100) & 0x40000) return;
+      if (ram.r32(o + 0xac) & 0x1000000 || ram.r32(o + 0x100) & 0x10000) return;
       this.sendEvent(0, o, 0x1a00, 0, 0);
       if (ram.r32(o + 0x18) === z || ram.r32(0x80065d60 | 0) === -1) this.kill(o, false);
     });
@@ -3163,11 +3311,63 @@ export class GoolRuntime {
     }
   }
 
+  /**
+   * Crash 3 80017CA8(obj, kind, value). Kinds 0x13 and 0x14 read and write a time record: the table at 8006B0E8, 0x24
+   * bytes a level (value >> 8, below 0x28), 9 a record: the name (3 bytes), a word and a halfword. The others are the memory
+   * card's, in the overlay WARPSCUS.BIN (not ported: they go to Crash 2's manager); any other kind gives 1.
+   */
+  private cardCommand(obj: number, kind: number, value: number): number {
+    const ram = this.ram;
+    if (kind !== 0x13 && kind !== 0x14) return [2, 3, 5, 10, 12, 13, 14, 15, 16, 17, 18].includes(kind) ? this.card.command(kind, value) : 1;
+    const level = value >> 8;
+    const at = (0x8006b0e8 + level * 0x24 + (value & 0xff) * 9) | 0;
+    const known = level < 0x28;
+    const get = (o: number, n: number) => Array.from({ length: n }, (_, i) => ram.u8at(at + o + i) << (8 * i)).reduce((a, b) => a | b, 0);
+    if (kind === 0x13) {
+      this.pushC(obj, known ? get(7, 2) : 0);
+      this.pushC(obj, known ? get(3, 4) : 0);
+      this.pushC(obj, known ? get(0, 3) : 0);
+      return ram.r32(ram.r32(obj + 0xbc) - 4);
+    }
+    const sp = ram.r32(obj + 0xbc) - 12;
+    if (known) {
+      const put = (o: number, n: number, v: number) => { for (let i = 0; i < n; i++) ram.w8(at + o + i, (v >>> (8 * i)) & 0xff); };
+      put(0, 3, ram.r32(sp + 8));
+      put(3, 4, ram.r32(sp + 4));
+      put(7, 2, ram.r32(sp));
+    }
+    ram.w32(obj + 0xbc, sp);
+    return 0;
+  }
+
+  /**
+   * Crash 3 800302AC(level, place, 0, 800691AC): counts a death at a checkpoint: 4 bits for each of 16 places a
+   * level (8006C2D8), up to 15, not while g_800691AC is set; g[146] = the count, g[145] = the place.
+   */
+  private countAt(level: number, place: number, frozen: number): void {
+    const ram = this.ram;
+    if (place < 0) {
+      ram.w32(0x80069140 | 0, 0);
+      ram.w32(0x8006913c | 0, 0);
+      return;
+    }
+    const at = (0x8006c2d8 + (place >> 3) * 4 + level * 8) | 0, shift = (place & 7) * 4;
+    if (((ram.r32(at) >>> shift) & 0xf) < 0xf && frozen === 0) ram.w32(at, ram.r32(at) + (1 << shift));
+    ram.w32(0x80069140 | 0, ((ram.r32(at) >>> shift) & 0xf) << 8);
+    ram.w32(0x8006913c | 0, place);
+  }
+
   private command(obj: number, w: number, p: number, link: () => number): void {
     const ram = this.ram;
     const kind = (w >>> 15) & 0x1f;
     switch (kind) {
-      case 2: this.link(obj, G.objectLists + (ram.r32(p) >>> 8) * 8); break;
+      case 2: {
+        // to an object list, or (bits 12-14 = 1, new in Crash 3) under an object
+        const how = (w >>> 12) & 7;
+        if (how === 0) this.link(obj, G.objectLists + (ram.r32(p) >>> 8) * 8);
+        else if (how === 1) this.link(obj, ram.r32(p));
+        break;
+      }
       case 8: {
         const o = link();
         const d = this.distanceXZ(o + 0x60, p);
@@ -3200,7 +3400,7 @@ export class GoolRuntime {
       }
       case 3: break; // FUN_800324A0 is empty in this build
       case 4: ram.w32(ram.r32(p) + 0x18, ram.r32(0x80065d60 | 0)); break; // the object's zone <- 800608D0
-      case 5: ram.w16(SND.masterStep, -0x2aa); break; // FUN_80033DD0: the master volume fades out
+      case 5: ram.w16(SND.masterStep, -0x1f0); break; // Crash 3 80034C0C: the master volume fades out
       case 6: this.sound.musicVariant(ram.r32(p)); break; // FUN_80033DE0: Aku Aku's tune on or off
       case 7: {
         // FUN_80019E5C: in each resident neighbour of the current zone, the objects not spawned from an entity get
@@ -3220,7 +3420,15 @@ export class GoolRuntime {
       // level_restore_checkpoint 8002F6C8(record operand >> 8): Crash's death states, once the fade is black
       case 1: this.checkpointRestore(CK.records + (ram.r32(p) >>> 8) * CK.size); break;
       case 10: break; // FUN_80012E4C seeks the CD to a level file ahead of loading it: nothing to do here
-      case 11: this.newGame(); break; // FUN_8002F0DC(1)
+      case 11: { // game_new (Crash 3 8002FCA0): 1 everything, 0 only the level's saved entity records
+        const how = (w >>> 12) & 7;
+        if (how === 0) this.newGame();
+        else if (how === 1) for (let i = 0; i < 0x200; i += 4) ram.w32((0x8006aee8 + i) | 0, 0);
+        break;
+      }
+      case 12: ram.w32(p, this.clock); break; // g_vsyncTicks
+      case 13: this.clock = ram.r32(p); break;
+      case 23: this.countAt(ram.r32(ram.r32(G.levelHeader) + 8), ram.r32(0x8006913c | 0), ram.r32(CK.noDeath)); break;
       case 20: {
         // the analog stick: with a pad that answers (80069920 = 0), its type; for the analog types 0x53 / 0x73 the
         // left stick (80069926 / 80069927) into p[0] / p[1]

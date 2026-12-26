@@ -28,6 +28,8 @@ Prepared at the end of the Crash 2 project. Done:
 - Plan step 4: the engine uses Crash 3's addresses and the layouts that go with them (section "Addresses moved").
   Levels 10 and 14 open in the browser at their real start with scenery, some objects and the game camera; Crash is not
   drawn, and stays in state 0.
+- Plan step 5: every level runs its scripts for the test's frames without a fault (`test/gool.ts`: 42 levels, 0 with faults).
+  Sections "GOOL opcodes" and "The script runtime, changed". `test/physics.ts`, `turned` and the new `waves` pass too.
 
 Not done: "Plan" from step 5 on.
 
@@ -149,6 +151,9 @@ g_entryTypes 8005BC98, 22 records of 0x1C bytes: name, a word not looked at, the
 
 ## GOOL opcodes
 
+The three new ones are ported (`runtime.ts`, `waves.ts`, `objectLines` in `effects.ts`). `test/waves.ts` runs the game's own code for
+0x4F and 0x50 beside ours: 20,000 heights and 8,000 angles, no differences.
+
 All 0x4F handlers of Crash 2 were compared with Crash 3's by instruction. 0x00-0x4E keep their meaning in the interpreter; the
 functions they call (gool_op_misc, gool_op_vector, gool_op_collision, gool_event_step...) are not all read and some did change.
 
@@ -161,6 +166,52 @@ functions they call (gool_op_misc, gool_op_vector, gool_op_collision, gool_event
   world points A and B, through the camera at 80065CB0. Colours: bytes at the object frame's +0x28/2A/2C and +0x34/36/38; depth from
   its +0x118. Nothing is drawn when a point is behind the camera limit.
 - Which register each operand of 0x51 reads (`s0`) was read from the machine code only.
+
+## The script runtime, changed (plan step 5, 2026-12-26)
+
+Every function of the runtime was compared between the two games. Addresses here are Crash 3's.
+
+**State word, obj+0x100: the bits moved.** Most are two places lower:
+
+| Crash 2 | Crash 3 | | Crash 2 | Crash 3 |
+|---|---|---|---|---|
+| 0x200 | 0x80 | | 0x100000 | 0x40000 |
+| 0x800 | 0x200 | | 0x200000 | 0x80000 |
+| 0x10000 | 0x4000 | | 0x800000 | 0x200000 |
+| 0x20000 | 0x8000 | | 0x2000000 | 0x800000 |
+| 0x40000 | 0x10000 | | 0x20000000 | 0x2000000 |
+| 0x80000 | 0x20000 | | 0x80000000 | 0x4000000 |
+
+Bits 8, 0x10 and 0x20 stay. The top 4 bits are now a number, the kind of state Crash is in (8, 10, 13, 14 seen), in place of
+Crash 2's single bits. The mask of a protected Crash is 0x402 (was 0x1002).
+
+- **Object types:** 128 (was 64). The old limit caused the "pc is not a code address (object entry 0)" faults.
+- **gool_object_init** 8001A5C8: +0xB4 = type << 16 | subtype; +0x120 (draw kind) from the entity's property 0x47.
+- **entity_spawn** 80019CE4: sets the entity fields before the object's first code runs; crates stack within 0x28 and 400 up; an
+  entity with bit 0 of property 0x342 never comes. The spawn queue (8001AE64) looks at 16 neighbours (was 8).
+- **gool_send_event** 8001DB38: nothing for an object that is gone or an event its type has no slot for.
+- **gool_event_step** 8001DDF4: the record is 7 words; the sender's +0xD4 is how many objects took the event. New kind 6
+  (shots): enemies whose boxes meet the sender's way this frame, in 16 steps.
+- **gool_object_update** 8001D674: Crash 2's hold (+0xAC 0x10000000) is gone; the HUD is hidden while g[12] is set.
+- **gool_frame** 8001D16C: three distances (8006921C, 80069220, 80069224) by the kind of state.
+- **op_misc** 80035D08: sub-ops 1 and 6 have more distances (over the ground, to the origin); sub-op 5 sets a vector's length;
+  sub-op 15 kinds 0x13 / 0x14 read and write time records (8006B0E8, 0x24 bytes a level, 9 a record). Commands: 2 can link
+  under an object, 12 / 13 read and set the clock, 23 counts deaths at a checkpoint (800302AC, 4 bits each at 8006C2D8).
+- **op_vector** 80036B88: sub-op 4 is new (a point ahead of a linked object); sub-ops 3 and 6 use the new model frame.
+- **Model frames:** the animation record holds the entry at +0x10, the model at +0xC and the interpolation flag at +4 bit 0;
+  in the frame, the box count is at +0x14, boxes from +0x1C, Crash's own boxes from +0x20. Vertices are times 0x20 (was 4).
+
+**Left for later**
+- `objmesh.ts` still expects Crash 2's animation record, so object models are not drawn (step 6).
+- Collision and physics still have Crash 2's state bits and none of the vehicle code (step 7). Crash falls through the floor on
+  28 levels. Falling on, he gets events meant for him on the ground: state 143 or 69, whose code is in `2009I` / `2010I`. As
+  in Crash 2 those names are placeholders for outfits a level lacks, on no level of the disc. That is the fault
+  `collision` and `touch` still report on levels 14, 15, 20 and 25.
+- op_misc 15's memory card kinds are in the overlay (WARPSCUS.BIN) and still go to Crash 2's memory card code. Command 22 (overlay
+  80072194) is not ported.
+- States that change into each other without end stop as a fault after 64 (the game has no limit). WavOC on level 18 did it
+  when the camera was left at 0, so the tests without a camera put it where Crash is (`cameraAtCrash`, `test/known.ts`).
+- The 0x51 lines and the vehicle levels' waves have not been seen in the browser: those levels wait for the grid camera.
 
 ## Camera modes
 
@@ -268,7 +319,7 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
 2. **Level index**: done 2026-12-26.
 3. **Name the program**: done 2026-12-26 (`NameCrash3.java`).
 4. **Move the addresses**: done 2026-12-26 (section "Addresses moved").
-5. **GOOL**: opcodes 0x4F-0x51 (read, see "GOOL opcodes") and changes in the others; the disassembler, then the interpreter on every level.
+5. **GOOL**: done 2026-12-26, but for the GOOL listing tools (`decompile.ts`, `gooldis`, `goolformat`), still Crash 2's.
 6. **See it**: worlds, zones, camera, then the new model format, then sprites and text.
 7. **Play it**: physics, collision, solids, spawning, deaths, level changes; then sound, memory card, warp room, HUD, pause.
 8. **New ways to play**, one at a time, with the levels that use them.

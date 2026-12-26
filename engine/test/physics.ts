@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { entryName, loadNsf } from "../src/nsf.ts";
 import { G, GoolRuntime } from "../src/gool/runtime.ts";
 import { P } from "../src/gool/physics.ts";
-import { knownFault } from "./known.ts";
+import { cameraAtCrash, knownFault } from "./known.ts";
 
 const [dir, ...wanted] = process.argv.slice(2);
 if (!dir) {
@@ -69,7 +69,8 @@ for (const f of files) {
     const off = (v: number, goal: number) => (v < 0 || v > 0xfff) && v !== goal;
     if (ac & 0x80001 && off(after[4], ram.r32(obj + 0x94))) bad(`${id} ${name}: y angle ${after[4]}`);
     if (ac & 0x2000 && off(after[3], ram.r32(obj + 0x98))) bad(`${id} ${name}: x angle ${after[3]}`);
-    if (after[5] < -0x2ee000) bad(`${id} ${name}: falling at ${after[5]}`);
+    // only with gravity on: crates keep an object's address in +0x88
+    if (ac & 0x20 && after[5] < -0x2ee000) bad(`${id} ${name}: falling at ${after[5]}`);
     const k = name;
     const s = kinds.get(k) ?? { steps: 0, moved: 0, turned: 0, fell: 0 };
     s.steps++;
@@ -94,7 +95,10 @@ for (const f of files) {
     const z = rt.zone(eid);
     rt.enterZone(z);
     for (let n = 0; n < entities(z); n++) rt.spawnEntity(z, n);
-    for (let i = 0; i < 30; i++) rt.frame();
+    for (let i = 0; i < 30; i++) {
+      cameraAtCrash(rt);
+      rt.frame();
+    }
     // remove the zone's objects, but not Crash's own (his Aku Aku mask DoctC, his shadow): the game's spawn queue
     // never kills those, and a killed Aku Aku would leave Crash's creator (obj+0x50, which DoctC sets to itself)
     // pointing at whatever object takes its place

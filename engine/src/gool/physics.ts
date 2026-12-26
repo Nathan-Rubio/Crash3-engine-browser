@@ -161,8 +161,8 @@ export class ObjectPhysics {
         break;
       case 3:
       case 5: {
-        if (kind === 3 && frames() > 0x1c3) ram.w32(obj + 0x108, 0);
-        if (ram.r32(obj + 0x108) === 5 && (frames() > 0x25a || ram.r32(obj + 0x100) & 0x20000000)) ram.w32(obj + 0x108, 0);
+        if (kind === 3 && frames() > 0x1c2) ram.w32(obj + 0x108, 0);
+        if (ram.r32(obj + 0x108) === 5 && (frames() > 600 || ram.r32(obj + 0x100) & 0x2000000)) ram.w32(obj + 0x108, 0);
         pulse();
         break;
       }
@@ -326,7 +326,7 @@ export class ObjectPhysics {
       // around its position when its animation is not a model one
       const anim = r(0xe8);
       if (anim && ram.u8at(anim) === 1) {
-        const n = ram.r32(ram.r32(r(8) + 0x20) + 0xc);
+        const n = ram.r32(ram.r32(r(8) + 0x20) + 0x14);
         for (let i = 0; i < n; i++) rt.solids.register(obj, i);
       } else rt.solids.register(obj, -1);
     }
@@ -495,8 +495,9 @@ export class ObjectPhysics {
     if (!anim) return;
     const kind = ram.u8at(anim);
     if (kind !== 4) {
-      if (((anim + 4) & 0xff800003) !== (0x80000000 | 0)) return;
-      const e = rt.resolve(anim + 4);
+      const at = anim + (kind === 1 ? 0x10 : 4);
+      if ((at & 0xff800003) !== (0x80000000 | 0)) return;
+      const e = rt.resolve(at);
       ram.w32(data + 0x28, e);
       if (-0xff < e) {
         ram.w32(data + 0x28, 0);
@@ -507,14 +508,14 @@ export class ObjectPhysics {
       ram.w32(data + 0x28, -0xe);
       return;
     }
-    // FUN_8001A90C: frame (obj+0xEC, x.8) of the animation; with interpolation (anim +8 bit 0) every other frame is
-    // halfway between two stored ones
-    const entry = rt.resolve(anim + 4);
+    // Crash 3 8001B524: frame (obj+0xEC, x.8) of the animation, in the entry at +0x10; with interpolation (anim +4
+    // bit 0) every other frame is halfway between two stored ones
+    const entry = rt.resolve(anim + 0x10);
     const at = ram.r32(obj + 0xec) >>> 0;
     const index = at >>> 8;
     const item = (i: number) => ram.r32(entry + 0x10 + 4 * i);
     let frame: number, next: number;
-    if (!(ram.r32(anim + 8) & 1)) frame = next = item(index);
+    if (!(ram.r32(anim + 4) & 1)) frame = next = item(index);
     else if (index & 1 && index + 1 < ram.u16(anim + 2)) {
       frame = item(at >>> 9);
       next = item((at >>> 9) + 1);
@@ -522,13 +523,13 @@ export class ObjectPhysics {
     ram.w32(data + 0x24, next);
     ram.w32(data + 0x2c, index);
     ram.w32(data + 0x20, frame);
-    ram.w32(data + 0x28, rt.resolve(frame + 0x10));
+    ram.w32(data + 0x28, rt.resolve(anim + 0xc)); // the model, no longer named by the frame
     if (obj !== ram.r32((0x80060a90 | 0))) return;
     const s = [Math.abs(ram.r32(obj + 0x78)), ram.r32(obj + 0x7c), ram.r32(obj + 0x80)];
     const f = (o: number) => ram.r32(frame + o);
     for (let a = 0; a < 3; a++) {
-      ram.w32(data + 0x30 + 4 * a, Math.imul((f(0x1c + 4 * a) + f(0x28 + 4 * a)) >> 8, s[a]) >> 4);
-      ram.w32(data + 0x3c + 4 * a, Math.imul((f(0x1c + 4 * a) + f(0x34 + 4 * a)) >> 8, s[a]) >> 4);
+      ram.w32(data + 0x30 + 4 * a, Math.imul((f(0x20 + 4 * a) + f(0x2c + 4 * a)) >> 8, s[a]) >> 4);
+      ram.w32(data + 0x3c + 4 * a, Math.imul((f(0x20 + 4 * a) + f(0x38 + 4 * a)) >> 8, s[a]) >> 4);
     }
   }
 
@@ -635,7 +636,7 @@ export class ObjectPhysics {
     const rx = (a: number) => { const s = rt.sin(a), c = rt.cos(a); return [[0x1000, 0, 0], [0, c, -s], [0, s, c]]; };
     let m = ObjectPhysics.mul(ObjectPhysics.mul(ry(r[2] & 0xfff), rx(r[0])), ry(-((r[2] - r[1]) & 0xfff)));
     if (scale) m = m.map((row) => row.map((v, j) => ((Math.imul(v, scale[j]) >> 12) << 16) >> 16));
-    const p = point.map((v) => Math.trunc(v / 16) | 0);
+    const p = point.map((v) => v >> 4);
     return ObjectPhysics.apply(m, p).map((v, i) => (Math.imul(v, 16) + origin[i]) | 0);
   }
 }

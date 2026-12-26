@@ -86,6 +86,34 @@ function project(m: number[][], v: number[], h: number): [number, number] | null
   return [at(0, 0x100), at(1, 0x6c)];
 }
 
+/** A line an object draws with opcode 0x51 (gool/runtime.ts): two world points, their colours, and obj+0x118. */
+export interface ObjectLine {
+  a: number[];
+  b: number[];
+  colors: [number, number];
+  slot: number;
+}
+
+/**
+ * The lines of the objects' opcode 0x51 (Crash 3 80039C78), through the camera at 80065CB0. Drawn additively (draw
+ * mode 0xE1000A20), in the slot of the first point's depth; none when either end is at depth 0.
+ */
+export function objectLines(ram: Ram, trig: Trig12, lines: ObjectLine[]): ParticleField[] {
+  const h = ram.r32(0x80065d54 | 0) & 0xffff;
+  const m = cameraMatrix(ram, trig);
+  const cam = [0, 1, 2].map((i) => ram.r32((0x80065cf0 + 4 * i) | 0) >> 8);
+  const out: ParticleField[] = [];
+  for (const l of lines) {
+    const va = l.a.map((v, i) => s16(v - cam[i])), vb = l.b.map((v, i) => s16(v - cam[i]));
+    const p = project(m, va, h), q = project(m, vb, h);
+    const depth = gteRotate(m, va)[2];
+    if (!p || !q || depth === 0 || gteRotate(m, vb)[2] === 0) continue;
+    const slot = Math.max(0, Math.min(0x7ff, l.slot + 0x770 - (depth >> 6)));
+    out.push({ lines: Int32Array.from([p[0], p[1], l.colors[0], q[0], q[1], l.colors[1]]), slot, blend: 1 });
+  }
+  return out;
+}
+
 /**
  * The fields to draw this frame. `world`: the world is drawn, so the GTE holds the camera's matrix (80060774, set at
  * 80011BB4); without it, what camera_setup_matrices left there: roll and pitch (80060754 before the yaw product),

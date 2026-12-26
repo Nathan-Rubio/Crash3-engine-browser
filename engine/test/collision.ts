@@ -18,7 +18,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { entryName, loadNsf } from "../src/nsf.ts";
 import { G, GoolRuntime } from "../src/gool/runtime.ts";
-import { knownFault } from "./known.ts";
+import { cameraAtCrash, knownFault } from "./known.ts";
 
 const [dir, ...wanted] = process.argv.slice(2);
 if (!dir) {
@@ -87,6 +87,7 @@ for (const f of files) {
   for (let i = 0; i < FRAMES && ram.r32(G.player) === player && ram.r32(player + 4) === 3; i++) {
     const dirBits = [0x1000, 0x2000, 0x4000, 0x8000][Math.floor(i / 150)];
     rt.physics.setPad(dirBits | (i % 40 < 8 ? 0x40 : 0));
+    cameraAtCrash(rt);
     rt.frame();
     if (ram.r32(G.player) !== player || ram.r32(player + 4) !== 3) break;
     const zone = ram.r32(player + 0x18);

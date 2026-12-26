@@ -6,7 +6,7 @@
 // queue in game RAM and runs it (entity_spawn_queue_run 8001A23C).
 //
 // A queue entry is 3 words: the key, the object, the request (0x13C spawn, 0x13B kill, 0 done). The key packs the
-// entity: byte 0 = which of the current zone's neighbours (header +0x194, only the first 8), bytes 1-2 = its entity ID
+// entity: byte 0 = which of the current zone's neighbours (header +0x194, only the first 16), bytes 1-2 = its entity ID
 // (g_entityFlags index), byte 3 = its index among that zone's entities.
 import { G, type GoolRuntime } from "./runtime.ts";
 
@@ -80,8 +80,8 @@ export class SpawnQueue {
   }
 
   /**
-   * entity_spawn_queue_run(zone, only) 8001A23C, last entry first, for every request or `only` that one. A kill
-   * removes the entry (killing the object unless it has +0xAC & 0x1000000 or +0x100 & 0x40000); a spawn that fails
+   * entity_spawn_queue_run(zone, only) (Crash 3 8001AE64), last entry first, for every request or `only` that one. A kill
+   * removes the entry (killing the object unless it has +0xAC & 0x1000000 or +0x100 & 0x10000); a spawn that fails
    * also removes it; one that succeeds, or finds the entity already out, keeps the entry as done with its object.
    * `zone` is a zone entry address (GoolRuntime.zone).
    */
@@ -106,7 +106,7 @@ export class SpawnQueue {
             obj = rt.findByEntity(id);
             ram.w32(e + 4, obj);
           }
-          if (obj && !(ram.r32(obj + 0xac) & 0x1000000) && !(ram.r32(obj + 0x100) & 0x40000)) {
+          if (obj && !(ram.r32(obj + 0xac) & 0x1000000) && !(ram.r32(obj + 0x100) & 0x10000)) {
             rt.kill(obj, true);
             this.killed++;
           }
@@ -115,7 +115,7 @@ export class SpawnQueue {
       } else if (request === SPAWN) {
         const neighbour = key & 0xff;
         let spawned = false;
-        if (!out && neighbour < 8) {
+        if (!out && neighbour < 0x10) {
           const r = rt.resolve(ram.r32(zone + 0x10) + 0x194 + 4 * neighbour);
           // through zone() so the entities point back at their zone (entity_path_eval reads the origin from it)
           const z = r < -0xff ? rt.zone(ram.r32(r + 4)) : 0;

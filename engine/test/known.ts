@@ -12,3 +12,12 @@ const KNOWN: Record<string, RegExp> = {
 export function knownFault(id: string, fault: string): boolean {
   return KNOWN[id]?.test(String(fault)) ?? false;
 }
+
+/**
+ * For tests without a camera: puts the camera where Crash is, as the scripts see it (g[37]-g[39], set by the camera
+ * each frame). Left at 0, objects that compare his place with the camera's never settle (WavOC, level 18).
+ */
+export function cameraAtCrash(rt: { ram: { r32(a: number): number; w32(a: number, v: number): void } }): void {
+  const crash = rt.ram.r32(0x80060a90 | 0);
+  if (crash) for (let i = 0; i < 12; i += 4) rt.ram.w32((0x80068f8c + i) | 0, rt.ram.r32(crash + 0x60 + i));
+}

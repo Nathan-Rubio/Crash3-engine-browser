@@ -14,7 +14,7 @@ import type { AudioMessage } from "./audio/host.ts";
 import type { CardPort } from "./memcard.ts";
 import { objectDraws, type ObjectDraw } from "./objmesh.ts";
 import { groundMaps, type GroundMaps } from "./ground.ts";
-import { particleFields, stepEffects, type EffectSettings, type ParticleField } from "./effects.ts";
+import { objectLines, particleFields, stepEffects, type EffectSettings, type ParticleField } from "./effects.ts";
 
 /** The pad's held-word bits (pad_update 800158E0). */
 export const PAD = {
@@ -296,6 +296,7 @@ export class Player {
     }
     rt.physics.setPad(held);
     rt.frame();
+    if (rt.lines.length) this.fields = [...this.fields, ...objectLines(rt.ram, rt, rt.lines)];
     this.followJetpack();
     if (!rt.paused) this.camera?.tick(rt.clock);
   }

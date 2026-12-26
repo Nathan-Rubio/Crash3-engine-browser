@@ -15,7 +15,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { entryName, loadNsf } from "../src/nsf.ts";
 import { GoolRuntime, G } from "../src/gool/runtime.ts";
-import { knownFault } from "./known.ts";
+import { cameraAtCrash, knownFault } from "./known.ts";
 
 const [dir, ...wanted] = process.argv.slice(2);
 if (!dir) {
@@ -83,6 +83,7 @@ function fresh(f: string): Run | null {
     player,
     frame(pad: number) {
       rt.physics.setPad(pad);
+      cameraAtCrash(rt);
       rt.frame();
       const z = ram.r32(player + 0x18);
       if (z) rt.enterZone(z);

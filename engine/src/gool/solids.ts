@@ -101,7 +101,7 @@ export class SolidObjects {
 
   /**
    * FUN_8002C324: adds the object's box `part` of its current animation frame (data +0x20; the frame's box count at
-   * +0xC, 0x28-byte box records from +0x18: +0 kind, +4..+0xC offset, +0x10..+0x24 min and max, x.8). Part −1 is a
+   * +0x14, 0x28-byte box records from +0x1C (Crash 3): +0 kind, +4..+0xC offset, +0x10..+0x24 min and max, x.8). Part −1 is a
    * box of ±200 scale units around the position; −2 means part 0 when the animation is a model one (+0xE8 kind 1),
    * else the same as −1. Returns the entry, or 0 when the frame has no such box.
    */
@@ -115,8 +115,8 @@ export class SolidObjects {
     let rec = 0;
     if (part >= 0) {
       frame = ram.r32(r(8) + 0x20);
-      if (ram.r32(frame + 0xc) >>> 0 <= part) return 0;
-      rec = frame + 0x18 + part * 0x28;
+      if (ram.r32(frame + 0x14) >>> 0 <= part) return 0;
+      rec = frame + 0x1c + part * 0x28;
       kind = ram.r32(rec) & 7;
     }
     if (ram.r32(S.count) > MAX - 1 || (ram.r32(S.next) - S.buffer) >> 2 > WORDS - 1) this.pop();
@@ -195,13 +195,13 @@ export class SolidObjects {
     const ram = this.rt.ram;
     const c = ram.r32(a + 0x58);
     if (c !== 0 && c !== b) {
-      if (ram.r32(b + 0x100) & 0x800) {
+      if (ram.r32(b + 0x100) & 0x200) {
         ram.w32(b + 0x58, a);
         return;
       }
       const d1 = this.distance(a + 0x60, c + 0x60);
       const d2 = this.distance(a + 0x60, b + 0x60);
-      if (d1 <= d2 && !(ram.r32(c + 0x100) & 0x800)) return;
+      if (d1 <= d2 && !(ram.r32(c + 0x100) & 0x200)) return;
     }
     ram.w32(a + 0x58, b);
     ram.w32(b + 0x58, a);
