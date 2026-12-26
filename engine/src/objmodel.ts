@@ -1,5 +1,7 @@
-// Crash 2 object models: an animation frame (SVTX item, entry type 1) drawn with its model (TGEO, type 2), as the
+// Crash 3 object models: an animation frame (SVTX item, entry type 1) drawn with its model (TGEO, type 2), as the
 // game's model renderer does it (see CRASH2_RE_NOTES.md, "Object models and drawing"):
+//   (addresses here are Crash 2's; Crash 3 has the same polygon commands: walker 8003CC88, vertex decoders 8003D0FC
+//   and, for an in-between frame, 8003E0FC, emitter 80040AB8, transform 8001B630 / 80042060)
 //   gool_object_render (8001ABF8) queues a draw record; object_draw_queue_flush (8003DB94) runs it: the object matrix
 //   (data block +0..+0x10, built by gool_object_transform 8001AA80) times the camera matrix, the translation
 //   (80043110), the per-kind setup (80043554: the flash colour), the visibility test (80041D14), then the polygon
@@ -8,8 +10,10 @@
 //
 // TGEO items: 0 header, 1 polygon commands, 2 colours, 3 texture records (12 bytes, as the world's), 4 texture
 // animation words, 5 (optional) the per-vertex bit widths and deltas of compressed frames.
-// SVTX frame: s16 x, y, z offset (+0, +2, +4), vertex count (+8), collision box count (+0xC), TGEO EID (+0x10), header
-// size (+0x14; the vertex data starts there), the collision boxes (0x28 bytes each from +0x18).
+// SVTX frame in Crash 3: s16 x, y and int z vertex offset (+0, +2, +4), an offset of the whole frame (s16 +8, s16 +0xA,
+// int +0xC; gool/water.ts modelPlace), vertex count (+0x10), collision box count (+0x14), header size (+0x18; the vertex
+// data starts there), the collision boxes (0x28 bytes each from +0x1C). The model is named by the animation record
+// (+0xC), no longer by the frame. A vertex byte is 32 model units (4 in Crash 2).
 
 /** Little-endian reads straight from a byte array (any alignment). */
 const u32 = (b: Uint8Array, o: number) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -83,7 +87,7 @@ class VertexStream {
   constructor(frame: Uint8Array, widths: Uint8Array | null) {
     this.frame = frame;
     this.widths = widths;
-    this.at = u32(frame, 0x14);
+    this.at = u32(frame, 0x18);
   }
   get offset(): number {
     return this.at;
@@ -139,15 +143,15 @@ class VertexStream {
 
 /** Model units from the byte word (x | z << 8 | y << 16) and a frame's offsets, with the renderer's packed adds. */
 function placeVertex(word: number, xy: number, z: number): number[] {
-  const t8 = word << 2;
-  const t9 = (((t8 & 0x03fc03fc) + xy) & 0xfffeffff) | 0;
-  return [(t9 << 16) >> 16, t9 >> 16, ((((t8 >>> 8) & 0x3fc) + z) << 16) >> 16];
+  const t8 = word << 5;
+  const t9 = (((t8 & 0x1fe01fe0) + xy) & 0xfffeffff) | 0;
+  return [(t9 << 16) >> 16, t9 >> 16, ((((t8 >>> 8) & 0x1fe0) + z) << 16) >> 16];
 }
 
-/** The same for an in-between frame (8003EF24): the two frames' bytes added, their offsets averaged. */
+/** The same for an in-between frame (Crash 3 8003E0FC): the two frames' bytes added, their offsets averaged. */
 function placeBetween(a: number, b: number, xy: number, z: number): number[] {
-  const t9 = (((((a & 0xff00ff) + (b & 0xff00ff)) << 1) + xy) & 0xfffeffff) | 0;
-  const zz = ((((a & 0xff00) + (b & 0xff00)) >>> 7) + z) | 0;
+  const t9 = (((((a & 0xff00ff) + (b & 0xff00ff)) << 4) + xy) & 0xfffeffff) | 0;
+  const zz = ((((a & 0xff00) + (b & 0xff00)) >>> 4) + z) | 0;
   return [(t9 << 16) >> 16, t9 >> 16, (zz << 16) >> 16];
 }
 
@@ -173,10 +177,10 @@ export function decodeModelFrame(model: Uint8Array[], frame: Uint8Array, next: U
   const streams = [new VertexStream(frame, widths), ...(next ? [new VertexStream(next, widths)] : [])];
   let xy: number, z: number;
   if (next) {
-    // 8004370C: the offsets of both frames averaged
-    const sum = (u32(frame, 0) + u32(next, 0)) | 0;
-    xy = ((sum >> 17) << 16) | (((sum << 16) >> 17) & 0xffff);
-    z = (u32(frame, 4) + u32(next, 4)) >> 1;
+    // Crash 3 8003F6D4: the offsets of both frames averaged
+    const mean = (o: number) => (s16(frame, o) + s16(next, o)) >> 1;
+    xy = (mean(2) << 16) | (mean(0) & 0xffff);
+    z = ((u32(frame, 4) + u32(next, 4)) | 0) >> 1;
   } else {
     xy = u32(frame, 0) | 0;
     z = u32(frame, 4) | 0;
@@ -251,5 +255,5 @@ export function decodeModelFrame(model: Uint8Array[], frame: Uint8Array, next: U
     }
   }
   if (header.vertexCount && decoded !== header.vertexCount) problems.push(`${decoded} vertices read, header says ${header.vertexCount}`);
-  return { triangles, decoded, dataBytes: streams[0].offset - u32(frame, 0x14), problems };
+  return { triangles, decoded, dataBytes: streams[0].offset - u32(frame, 0x18), problems };
 }

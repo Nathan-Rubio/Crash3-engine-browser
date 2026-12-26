@@ -10,15 +10,15 @@
 // Emitter kind 2 (8003FB84) is the plain one with every polygon additive (ADDITIVE_KIND).
 // Not ported yet: the bounding-box screen test (80041D14). Sprites and text (animation kinds 2, 4, 5) come from
 // sprites.ts as flat quads with their own texture records (`quads`).
-import { crash2 } from "./addr.ts";
 import { entryName, type Nsf } from "./nsf.ts";
 import type { Ram } from "./ram.ts";
 import { commandTexture, decodeModelFrame, modelHeader, type ModelTriangle } from "./objmodel.ts";
 import { reachableRecords, type Scenery } from "./scenery.ts";
 import { TABLE_HEAD, WORLD_STRIDE, type WorldMesh } from "./worldmesh.ts";
 import { isqrt } from "./trig.ts";
+import { G } from "./gool/runtime.ts";
 import { flatDraws, flatMesh, type FlatQuad } from "./sprites.ts";
-import { renderMode, waterLevel } from "./gool/water.ts";
+import { cutSettings, modeFamily, modelPlace, renderMode, waterLevel } from "./gool/water.ts";
 
 /** aTexture bits the world shader reads only for models (uModel): bit 30 no flash colour, bit 31 one-sided. */
 export const NO_FLASH = 0x40000000;
@@ -82,6 +82,12 @@ export interface ObjectDraw {
    * depth slot (248(v1) rather than 244(v1)), before the polygon itself: a reflection on the floor. Null otherwise.
    */
   mirror: number | null;
+  /** With a turned object: the reflected matrix itself (the plane is then in world units, or tilted). */
+  mirrored3?: Float32Array;
+  /** Mode 10 with a turn or tilt: the row that gives a model point's height over the cut's plane; else the matrix's y row. */
+  splitRow?: number[];
+  /** Emitter kind 6: only the polygons with command bit 25 clear (0) or set (1); each has its own depth offset. */
+  half?: 0 | 1;
   /** Sprites and text (sprites.ts): flat quads in the object's units, textured from `tpag`; null for models. */
   quads?: FlatQuad[] | null;
   tpag?: number;
@@ -140,10 +146,10 @@ function gteTimes(a: number[][], b: number[][]): number[][] {
 
 
 /**
- * The light rows of a kind 4 or 5 object this frame. gool_object_render (8001ABF8, 8001B014-8001B47C) puts light
+ * The light rows of a kind 3 or 4 object this frame (4 and 5 in Crash 2). gool_object_render (8001ABF8, 8001B014-8001B47C) puts light
  * obj+0x2E/30/32 in record words 0x14/0x15 and a half vector in 0x16/0x17: the eye direction (toward the camera,
  * normalised to 4096, for draw kinds 10 and 15; else (−0xB50, 0, 0xB50)) plus the light, both turned by the matrix
- * at obj+0x84..0xA4 for kind 5, then normalised. The game adds the light's z to the half vector's y and leaves its z
+ * at obj+0x84..0xA4 for kind 4, then normalised. The game adds the light's z to the half vector's y and leaves its z
  * the eye's (8001B384-8001B394); kept. The draw-time transform (table 8005B690 by draw kind obj+0x120) turns both into
  * model space: 800446F0 (draw kinds 11, 14) by Ry(−obj+0x70); 800445B8 (10, and 15 through 800447DC) by
  * Ry(−obj+0x74) · Rx(−obj+0x6C) · Ry(obj+0x74 − obj+0x70). Other draw kinds load no light matrix: null.
@@ -153,9 +159,9 @@ function modelLight(ram: Ram, obj: number, kind: number): ModelLight | null {
   const fn = ram.r32((0x8005c1f0 + 4 * draw) | 0) >>> 0;
   if (fn !== 0x8003d3ac && fn !== 0x8003ce70 && fn !== 0x8003ec34) return null;
   const w = (o: number) => ram.r32(obj + o) | 0;
-  // kind 5: (x·m90 + y·m94 + z·m98, x·m9C + y·mA0 + z·mA4, x·m84 + y·m88 + z·m8C) >> 18, 32-bit products and sums
+  // kind 4: (x·m90 + y·m94 + z·m98, x·m9C + y·mA0 + z·mA4, x·m84 + y·m88 + z·m8C) >> 18, 32-bit products and sums
   const turn = (v: number[]) => {
-    if (kind !== 5) return v;
+    if (kind !== 4) return v;
     const dot = (o: number) => (Math.imul(v[0], w(o)) + Math.imul(v[1], w(o + 4)) + Math.imul(v[2], w(o + 8))) | 0;
     return [dot(0x90) >> 18, dot(0x9c) >> 18, dot(0x84) >> 18];
   };
@@ -229,11 +235,27 @@ export function cameraAxes(m: number[][], out: Float32Array): void {
 }
 
 /**
- * Emitter kind 2 (8003FB84): kind 0, but every polygon is added to the picture: a textured one gets blend bits 1 (its
- * record's word 1 & ~0x600000 | 0x200000, GPU 0x36), an untextured one GPU 0x32 with a texture page word for the same
+ * Emitter kind 2 (Crash 3 8003EA9C): kind 0, but every polygon is added to the picture: a textured one gets blend bits 1
+ * (its record's word 1 & ~0x600000 | 0x200000, GPU 0x36), an untextured one GPU 0x32 with a texture page word for the same
  * blend mode (0xE1000A20). So a flash toward black makes the object fade away: the crate hologram at a level's end.
  */
 export const ADDITIVE_KIND = 2;
+/**
+ * Emitter kind 1 (8003FA9C): added to the picture too, without a flash colour, its colours from black at 3072 of depth
+ * to full at 5120 (each corner by its own depth).
+ */
+export const FAR_KIND = 1;
+/**
+ * Emitter kind 7 (8003CB24): with a flash amount, a flat grey of (4096 − amount) >> 5 is taken away from the picture
+ * first (SHADE_KIND: a draw of its own here), then the polygon is added like kind 2: the object fades in and out.
+ */
+export const FADE_KIND = 7;
+export const SHADE_KIND = 0x107;
+
+/** The blend mode a kind draws every polygon with: 1 added, 2 taken away, 0 each texture's own. */
+export function forcedBlend(kind: number): 0 | 1 | 2 {
+  return kind === SHADE_KIND ? 2 : kind === ADDITIVE_KIND || kind === FAR_KIND || kind === FADE_KIND ? 1 : 0;
+}
 
 /** How the draw kinds 8, 12 and 15 add to an object's flash amount by its depth. */
 export interface DepthFade {
@@ -249,15 +271,15 @@ export interface DepthFade {
 /**
  * The transforms (table 8005B690 by draw kind) 80044468 (kind 8, models), 800444E0 (12, sprites) and 800447DC (15, lit
  * models) end with: d = TRZ − 80062ABC; when d >= 0 the flash amount (record word 0x10, a sprite's 8) becomes
- * itself + (d << 80062AB8), 4096 at most, and, but for kind 15, the flash colour becomes the word at 80062AB8
+ * itself + (d << 80062AB8; Crash 3 80067A08, and 80067A0C for the start: nothing in the executable writes them), 4096 at most, and, but for kind 15, the flash colour becomes the word at 80062AB8
  * (object_draw_queue_flush 8003DBE4-8003DBEC puts the shift where the colour should go: black either way, as the
  * colour's bits are 4 and up). Kinds 8 and 12 are the zone's defaults where its world fades by depth (FUN_80020A24).
  */
 export function depthFade(ram: Ram, setup: number, most = 4096): DepthFade | null {
   if (setup !== 0x8003cfa8 && setup !== 0x8003ebe0 && setup !== 0x8003ec34) return null;
-  const word = ram.r32(crash2(0x80062ab8)) >>> 0;
+  const word = ram.r32(0x80067a08 | 0) >>> 0;
   return {
-    start: ram.r32(crash2(0x80062abc)) | 0,
+    start: ram.r32(0x80067a0c | 0) | 0,
     shift: word & 31,
     color: setup === 0x8003ec34 ? null : [(word >>> 20) & 0xff, (word >>> 12) & 0xff, (word >>> 4) & 0xff],
     most,
@@ -266,10 +288,12 @@ export function depthFade(ram: Ram, setup: number, most = 4096): DepthFade | nul
 
 /** The draw kinds (obj+0x120) whose transform (table 8005B690) puts the object in screen space. */
 const SCREEN_KINDS = new Set([6, 11, 13, 14]);
+/** Models in screen space are at 16 times the projection distance, and so a sixteenth of their size (8003E6A4). */
+export const SCREEN_DEPTH = 16;
 
 /**
- * Render mode 10's flash amount (prep 80043324, 800433A4; drawn by mode 1's 8003E360 / 8003F410): toward black (the
- * flash colour, record word 0x11, set to 0) by 4096 less the light from the two points 80062A58 / 80062A60 (each 8000
+ * The flash of modes 8, 12, ... under zone flag 0x800004 (Crash 3 8003E520): toward black (the flash colour set to 0) by
+ * 4096 less the light from the two points 80067700 / 80067708 (each 8400
  * less the distance |dz| + |dy| + |dx| from the object, camera-relative in world units, held at 0), held at 0; plus
  * the object's own amount, held to 4096, and to 3072 for g_player.
  */
@@ -279,7 +303,7 @@ function darkAmount(ram: Ram, obj: number, own: number): number {
   let light = 0;
   for (const at of [0x80067700, 0x80067708]) {
     const d = (packed - ram.r32(at | 0)) | 0;
-    const v = 8800 - Math.abs((rel[2] - ram.r32((at + 4) | 0)) | 0) - Math.abs(d >> 16) - 800 - Math.abs((d << 16) >> 16);
+    const v = 9200 - Math.abs((rel[2] - ram.r32((at + 4) | 0)) | 0) - Math.abs(d >> 16) - 800 - Math.abs((d << 16) >> 16);
     light += Math.max(v, 0);
   }
   let a = Math.max(4096 - light, 0) + own;
@@ -289,12 +313,43 @@ function darkAmount(ram: Ram, obj: number, own: number): number {
 }
 
 /**
- * The objects in `drawn` (runtime.drawn) as the draw records have them: models, and sprites and text (sprites.ts).
- * Objects with nothing to draw this frame (an entry not in the level) are left out; `count` notes what is not drawn
- * as the game does.
+ * The flash of modes 8, 12, ... under zone flag 0x8000000 (8003FA00): toward 80067A10 by up to 3/8, in waves that run
+ * over the level along x + z with the timer.
+ */
+function waveFlash(ram: Ram, obj: number, timer: number): [number, number, number, number] {
+  let t = ((ram.r32(obj + 0x60) + ram.r32(obj + 0x68)) | 0) >> 12;
+  const turned = t & 0x20;
+  t += timer >> (ram.r32(0x800676f0 | 0) & 31);
+  if (turned) t = -t;
+  const k = t & 0x1f;
+  const v = ram.s16((0x8005c91c + 128 * (k < 16 ? k : 32 - k)) | 0) >> 2;
+  const c = ram.r32(0x80067a10 | 0);
+  return [(c >>> 20) & 0xff, (c >>> 12) & 0xff, (c >>> 4) & 0xff, Math.abs(v + (v >> 1)) / 4096];
+}
+
+/** Rotations by three angles at `at` as 8003F8A4 chains them, Ry · Rx · Rz, or undone as 8003F944 does. */
+function turnRows(ram: Ram, at: number, undo = false): number[][] {
+  let out = [[4096, 0, 0], [0, 4096, 0], [0, 0, 4096]];
+  if (!at) return out;
+  const [x, y, z] = [0, 4, 8].map((o) => (undo ? -ram.r32(at + o) : ram.r32(at + o)));
+  const turns: [number, (c: number, s: number) => number[][]][] = [
+    [y, (c, s) => [[c, 0, s], [0, 4096, 0], [-s, 0, c]]],
+    [x, (c, s) => [[4096, 0, 0], [0, c, -s], [0, s, c]]],
+    [z, (c, s) => [[c, s, 0], [-s, c, 0], [0, 0, 4096]]],
+  ];
+  if (undo) turns.reverse();
+  for (const [a, rows] of turns) if (a) out = gteTimes(out, rows(...cosSin(ram, a)));
+  return out;
+}
+
+/**
+ * The objects in `drawn` (runtime.drawn) as the draw records have them (Crash 3 gool_object_render 8001B7A0): models,
+ * and sprites and text (sprites.ts). Objects with nothing to draw this frame (an entry not in the level) are left out;
+ * `count` notes what is not drawn as the game does.
  */
 export function objectDraws(ram: Ram, nsf: Nsf, drawn: number[], count: (what: string) => void = () => {}): ObjectDraw[] {
   const out: ObjectDraw[] = [];
+  const player = ram.r32(0x80060a90 | 0) | 0;
   for (const obj of drawn) {
     const anim = ram.r32(obj + 0xe8);
     if (!anim) continue;
@@ -304,8 +359,8 @@ export function objectDraws(ram: Ram, nsf: Nsf, drawn: number[], count: (what: s
     }
     const data = ram.r32(obj + 8);
     const frameAt = ram.r32(data + 0x20), nextAt = ram.r32(data + 0x24), modelAt = ram.r32(data + 0x28);
-    // the animation's entry word holds the entry's NSD record once resolved (entry_ref_resolve 80014260)
-    const ref = ram.r32(anim + 4);
+    // the animation's entry word (+0x10) holds the entry's NSD record once resolved (entry_ref_resolve)
+    const ref = ram.r32(anim + 0x10);
     const svtxAt = ref && !(ref & 1) ? ram.r32(ref) : 0;
     if (!frameAt || modelAt >= -0xff || !svtxAt || svtxAt & 1) continue;
     const svtx = nsf.entries.get(ram.r32(svtxAt + 4) >>> 0);
@@ -317,76 +372,80 @@ export function objectDraws(ram: Ram, nsf: Nsf, drawn: number[], count: (what: s
     };
     const fi = index(frameAt), ni = nextAt === frameAt ? fi : index(nextAt);
     if (fi < 0 || ni < 0) continue;
-    // the matrix (GTE layout) and the translation (80043110: position >> 8)
-    const m = objectGteMatrix(ram, data);
-    const matrix = new Float32Array(16);
-    for (let col = 0; col < 3; col++) for (let row = 0; row < 3; row++) matrix[col * 4 + row] = m[row][col] / 4096;
-    matrix.set([ram.r32(obj + 0x60) >> 8, ram.r32(obj + 0x64) >> 8, ram.r32(obj + 0x68) >> 8, 1], 12);
-    // draw kinds 6 / 13 (80044558) and 11 / 14 (800446F0, which also turns the light vectors): the object's matrix
-    // through 80043090 (row 1 × −160 >> 8, row 2 negated) as the whole rotation, no camera, and the translation
-    // (x >> 8, −(y >> 8), H): in front of the camera at the projection plane, x and y in screen pixels from the
-    // centre. The game camera's matrix has the same y scale (FUN_80017AF8, × −5 >> 3), which the view's projection
-    // takes out: y up = −GTE y × 8 / 5
+    const kind = ram.u8at(obj + 0x122);
+    if (kind === 5) {
+      count("emitter kind 5 (flat, behind everything)"); // 8003FC18
+      continue;
+    }
+    const mode = renderMode(ram, obj);
+    const family = modeFamily(mode);
+    const settings = cutSettings(ram, obj);
+    const place = modelPlace(ram, obj);
+    // the matrix (GTE layout) and the translation (80042058: position >> 8)
+    const own = objectGteMatrix(ram, data);
+    const turned = family !== 6 && family !== 18 && family !== 22 && family !== 30;
+    const m = turned && settings.turn ? gteTimes(own, turnRows(ram, settings.turn)) : own;
+    const column = (rows: number[][], at: number[]) => {
+      const f = new Float32Array(16);
+      for (let col = 0; col < 3; col++) for (let row = 0; row < 3; row++) f[col * 4 + row] = rows[row][col] / 4096;
+      f.set([...at, 1], 12);
+      return f;
+    };
+    const matrix = column(m, place.map((v) => v >> 8));
+    // draw kinds 6 / 13 (Crash 3 8003E67C) and 11 / 14 (8003D3AC, which also turns the light vectors): the object's
+    // matrix through 80041FD8 (row 2 × −160 >> 8, row 3 negated) as the whole rotation, no camera, and the translation
+    // (x >> 4, −(y >> 4), 16 · H) for models: a sixteenth of the size at the projection plane, x and y in screen pixels
+    // from the centre. The game camera's matrix has the same y scale, which the view's projection takes out:
+    // y up = −GTE y × 8 / 5
     const screen = SCREEN_KINDS.has(ram.u8at(obj + 0x120));
     if (screen) {
       cameraAxes(m, matrix);
+      for (let i = 0; i < 12; i++) matrix[i] /= SCREEN_DEPTH;
       matrix.set([ram.r32(obj + 0x60) >> 8, (ram.r32(obj + 0x64) >> 8) * 1.6, 0, 1], 12);
     }
     const amount = ram.s16(obj + 0x26);
     let flash: [number, number, number, number] = [ram.u8at(obj + 0x3a), ram.u8at(obj + 0x3c), ram.u8at(obj + 0x3e), amount / 4096];
-    const kind = ram.u8at(obj + 0x122);
-    const mode = renderMode(ram, obj);
-    if (mode === 10) flash = [0, 0, 0, darkAmount(ram, obj, amount) / 4096];
-    // the transform: the object's draw kind's, or the zone's default for models (gool_object_transform 8001AB6C)
+    // prep 8003E370: the zone renderer's flash (800676DC, world_render_mode_from_zone 80021E94), where the object has none
+    if (mode !== family && !amount) {
+      const flags = ram.r32(0x80067a28 | 0);
+      if (flags & 0x8000000) flash = waveFlash(ram, obj, ram.r32(obj + 0xac) & 0x100000 ? ram.r32(obj + 0xe4) : ram.r32(G.gameTimer));
+      else if (flags & 0x800004) flash = [0, 0, 0, darkAmount(ram, obj, 0) / 4096];
+    }
+    if (kind === FAR_KIND) flash[3] = 0; // 8003D0E4
+    // the transform: the object's draw kind's, or the zone's default for models
     let setup = ram.r32((0x8005c1f0 + 4 * ram.u8at(obj + 0x120)) | 0) >>> 0;
     if (!setup) setup = ram.r32((0x8005c1f0 + 4 * ram.r32(0x80067a34 | 0)) | 0) >>> 0;
-    const fade = depthFade(ram, setup, mode === 10 && obj === (ram.r32(0x80060a90 | 0) | 0) ? 3072 : 4096);
-    const light = kind === 4 || kind === 5 ? modelLight(ram, obj, kind) : null;
-    // gool_object_render 8001B5A4-8001B6C4: mode 12's record[0x14] = (floor − y) · 32 / the model's scale y (TGEO
-    // header +4, not the object's): for Crash the zone's ice height 8006CCE4 (zone flag 0x1000, not when the
-    // zone's +0x29C has 0x800, and only within 0x3200 of both his y and obj+0x13C; else he is drawn in mode 1), for
-    // the others the floor under them, obj+0xFC
-    let mirror: number | null = null;
-    let drawMode = mode;
-    const offset = ram.r32(obj + 0x118) | 0;
-    let under = offset + (ram.r32(0x80067a24 | 0) | 0);
-    if (mode === 12) {
-      const scaleY = modelHeader(model.items[0]).scale[1];
-      const y = ram.r32(obj + 0x64) | 0;
-      let floor: number | null = ram.r32(obj + 0xfc) | 0;
-      if (obj === (ram.r32(0x80060a90 | 0) | 0)) { // g_player
-        const ice = ram.r32(0x8006906c | 0) | 0;
-        const zone = ram.r32(0x80065d5c | 0);
-        const ok = (ram.r32(0x80067a28 | 0) & 0x1000) !== 0 && !(ram.r32((ram.r32(zone + 0x10) + 0x2dc) | 0) & 0x800);
-        floor = ok && ice - 0x3200 <= y && ice - 0x3200 <= (ram.r32(obj + 0x13c) | 0) ? ice : null;
-      } else under = offset - 200;
-      if (floor === null) drawMode = 1;
-      else if (scaleY) mirror = ((Math.trunc(Math.imul((floor - y) | 0, 0x20) / scaleY) & 0xfffe) << 16) >> 16;
-    }
-    // gool_object_render 8001ABF8 (8001B5F0-8001B6C4): for modes 6, 8 and 19 the record's [0x15] / [0x16] come from
-    // the object when obj+0xAC bit 31 is set (obj+0x9C << 4, obj+0xA0), else from the zone (80062A3C / 80062A40,
-    // property 0x186 under zone flag 1)
+    const fade = depthFade(ram, setup);
+    const light = kind === 3 || kind === 4 ? modelLight(ram, obj, kind) : null;
+    // the cut (8001BFxx: record words 0x12-0x17, 0x19, 0x1A)
+    const order = ram.r32(obj + 0x118) | 0;
+    const zoned = family === 10 || family === 14 || family === 18 || family === 22 || family === 30 ? mode === family : false;
+    const orders = zoned ? settings.order.map((v) => order + v) : [order, kind === 6 ? ram.r32(obj + 0x13c) | 0 : order];
     let clip: [number, number] | null = null;
-    if (mode === 19 || mode === 8) {
-      const own = ram.r32(obj + 0xac) < 0;
-      const height = own ? ram.r32(obj + 0x9c) << 4 : ram.r32(0x800676e4 | 0) | 0;
-      const side = own ? ram.r32(obj + 0xa0) | 0 : ram.r32(0x800676e8 | 0) | 0;
-      const scaleY = ram.r32(data + 0x18) | 0;
-      if (scaleY) clip = [Math.trunc(((height - (ram.r32(obj + 0x64) << 4)) | 0) / scaleY), side];
-    }
-    // mode 6 (8003FF14): the same record words, [0x17] the colour mask (obj+0xA4, else 80062A44)
     let water: [number, number, number, number] | null = null;
-    if (mode === 6) {
-      const own = ram.r32(obj + 0xac) < 0;
-      const shift = (own ? ram.r32(obj + 0xa0) : ram.r32(0x800676e8 | 0)) & 31;
-      const mask = own ? ram.r32(obj + 0xa4) : ram.r32(0x800676ec | 0);
-      const cut = waterLevel(ram, obj);
-      if (cut) water = [cut[0], cut[1], shift, mask];
+    let mirror: number | null = null;
+    let mirrored3: Float32Array | undefined;
+    let splitRow: number[] | undefined;
+    const cut = family === 6 || family === 26 ? null : waterLevel(ram, obj, family === 30 ? 14 : family);
+    if (cut && (family === 18 || family === 22)) clip = [cut[1], settings.shift];
+    else if (cut) {
+      water = [cut[0], cut[1], settings.shift & 31, settings.mask];
+      const flat = turnRows(ram, settings.tilt, true); // the plane's own axes
+      const over = settings.tilt ? gteTimes(flat, m) : m;
+      if (cut[0] === 2) splitRow = over[1].map((v) => v / 4096);
+      if (family === 14 || family === 30) {
+        mirror = 2 * cut[1];
+        if (cut[0] === 2) {
+          // the height turned over in the plane's axes, then back into the world's
+          const back = turnRows(ram, settings.tilt);
+          const up = back.map((r) => r[1] / 4096);
+          mirrored3 = column(gteTimes(back, [over[0], over[1].map((v) => -v), over[2]]), place.map((v, a) => (v >> 8) + up[a] * mirror!));
+        }
+      }
     }
-    const zoned = drawMode === 6 || drawMode === 12;
-    out.push({
+    const draw: ObjectDraw = {
       obj,
-      key: `${entryName(svtx.eid)}:${fi}:${ni}:${entryName(model.eid)}${light ? ":lit" : ""}${kind === ADDITIVE_KIND ? ":add" : ""}${clip ? `:cut${mode}:${clip}` : ""}`,
+      key: `${entryName(svtx.eid)}:${fi}:${ni}:${entryName(model.eid)}${light ? ":lit" : ""}${forcedBlend(kind) ? ":add" : ""}${clip ? `:cut${family}:${clip}` : ""}`,
       model: model.items,
       frame: svtx.items[fi],
       next: ni === fi ? null : svtx.items[ni],
@@ -394,16 +453,27 @@ export function objectDraws(ram: Ram, nsf: Nsf, drawn: number[], count: (what: s
       flash,
       fade,
       mirrored: ram.r32(obj + 0x78) < 0,
-      mode: drawMode,
+      mode,
       kind,
       clip,
       water,
       screen,
-      order: zoned ? offset + (ram.r32(0x80067a20 | 0) | 0) : offset,
-      under: zoned ? under : offset,
+      order: orders[0],
+      under: orders[1],
       light,
       mirror,
-    });
+      mirrored3,
+      splitRow,
+    };
+    if (kind === 6) {
+      // 80040A9C: command bit 25 picks the depth offset
+      out.push({ ...draw, key: `${draw.key}:0`, half: 0, under: orders[0] }, { ...draw, key: `${draw.key}:1`, half: 1, order: orders[1] });
+    } else if (kind === FADE_KIND) {
+      if (flash[3]) {
+        const grey = (4096 - Math.round(flash[3] * 4096)) >> 5;
+        out.push({ ...draw, key: `${draw.key}:shade`, kind: SHADE_KIND, flash: [grey, grey, grey, 1] }, draw);
+      } else out.push({ ...draw, key: draw.key.replace(":add", ""), kind: 0 });
+    } else out.push(draw);
   }
   return out;
 }
@@ -414,11 +484,11 @@ interface CutCorner { from: number; to: number; t: number }
 interface Piece extends ModelTriangle { corners?: CutCorner[]; shifted?: boolean }
 
 /**
- * Render modes 19 (800454A4) and 8 (8003E4FC): every triangle that crosses the height is split into three at it. d =
+ * Render modes 22 and 18 (Crash 3 800403AC with 800409C8 and 800409E4; 19 and 8 in Crash 2: 800454A4, 8003E4FC): every triangle that crosses the height is split into three at it. d =
  * level − y sorts the corners by sign; the two new corners are at y = level with x, z and the texture coordinates
  * between the edge's ends (8003E940, 16.16), and their colour is white (8003EA08-8003EA18), which makes the cut glow.
- * Each piece goes by the d of one of its old corners, xor the side: mode 19 draws it only when that is >= 0
- * (80045878); mode 8 draws them all, those with >= 0 at 3/4 of their colours and 3 pixels to the right (8003EA1C).
+ * Each piece goes by the d of one of its old corners, xor the side: mode 22 draws it only when that is >= 0
+ * (80045878); mode 18 draws them all, those with >= 0 at 3/4 of their colours and 3 pixels to the right (8003EA1C).
  */
 export function cutTriangles(triangles: ModelTriangle[], mode: number, level: number, side: number): Piece[] {
   const out: Piece[] = [];
@@ -426,7 +496,7 @@ export function cutTriangles(triangles: ModelTriangle[], mode: number, level: nu
     const d = [0, 1, 2].map((c) => level - t.positions[3 * c + 1]);
     const send = (corners: CutCorner[], colors: number[], positions: number[], by: number) => {
       const marked = d[by] < 0 === side < 0;
-      if (mode === 19) {
+      if (mode === 22) {
         if (marked) out.push({ positions, colors, command: t.command, corners });
         return;
       }
@@ -448,8 +518,7 @@ export function cutTriangles(triangles: ModelTriangle[], mode: number, level: nu
     if (a === b && b === c) piece(A, B, C, 0);
     else if (b === c) {
       const ab = between(0, 1), ac = between(0, 2);
-      // mode 19 does not load the new corner's colour for this piece (8004555C-80045578): it keeps C's
-      piece(B, C, ab, 1, mode === 19 ? C.color : ab.color);
+      piece(B, C, ab, 1);
       piece(C, ac, ab, 2);
       piece(ac, A, ab, 0);
     } else if (a === c) {
@@ -468,7 +537,7 @@ export function cutTriangles(triangles: ModelTriangle[], mode: number, level: nu
 }
 
 /** A frame's triangles in the world's vertex format, with its own table (animation words and texture records). */
-export function buildModelMesh(model: Uint8Array[], decoded: { triangles: Piece[] }, layers: Map<number, number>, lit = false, additive = false): WorldMesh {
+export function buildModelMesh(model: Uint8Array[], decoded: { triangles: Piece[] }, layers: Map<number, number>, lit = false, force = 0): WorldMesh {
   const header = modelHeader(model[0]);
   const texItem = model[3] ?? new Uint8Array(0);
   const records = Math.min(header.textureCount, Math.floor(texItem.length / 12));
@@ -512,7 +581,7 @@ export function buildModelMesh(model: Uint8Array[], decoded: { triangles: Piece[
       return;
     }
     // lit kinds (4, 5) pick their blending by the side that faces the camera: drawn in every pass (group 4)
-    buckets[lit ? 4 : additive ? 1 : groupOf(texture)].push(i);
+    buckets[lit ? 4 : force ? force : groupOf(texture)].push(i);
   });
 
   const count = buckets.reduce((n, b) => n + b.length * 3, 0);
@@ -570,6 +639,9 @@ export function buildModelMesh(model: Uint8Array[], decoded: { triangles: Piece[
 /** A frame decoded and built (or a sprite's or text's quads), for the view's mesh cache. */
 export function objectMesh(d: ObjectDraw, layers: Map<number, number>): WorldMesh {
   if (d.quads) return flatMesh(d.quads, layers.get(d.tpag ?? 0));
-  const decoded = decodeModelFrame(d.model, d.frame, d.next);
-  return buildModelMesh(d.model, d.clip ? { triangles: cutTriangles(decoded.triangles, d.mode, ...d.clip) } : decoded, layers, d.light !== null, d.kind === ADDITIVE_KIND);
+  let { triangles } = decodeModelFrame(d.model, d.frame, d.next) as { triangles: Piece[] };
+  if (d.half !== undefined) triangles = triangles.filter((t) => ((t.command >>> 25) & 1) === d.half);
+  if (d.kind === SHADE_KIND) triangles = triangles.map((t) => ({ ...t, command: t.command & ~0x010001ff }));
+  if (d.clip) triangles = cutTriangles(triangles, modeFamily(d.mode), ...d.clip);
+  return buildModelMesh(d.model, { triangles }, layers, d.light !== null, forcedBlend(d.kind));
 }

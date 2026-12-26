@@ -268,11 +268,11 @@ export class GoolRuntime {
     // (8006CB70) = the level ID << 8, which the scripts test for their level's own behaviour (WillC's start in the
     // intro 1C, the warp room's, ...)
     ram.w32(G.globals, ram.r32(header + 8) << 8);
-    // the zone render defaults FUN_80020A24 sets (draw kinds 3 for models and 4 for sprites, render mode 1; the
+    // the zone render defaults FUN_80020A24 sets (draw kinds 3 for models and 4 for sprites, render mode 6; the
     // other zone setups, FUN_800214D0 and the like, are not ported)
     ram.w32(0x80067a34 | 0, 3);
     ram.w32(0x80067a30 | 0, 4);
-    ram.w32(0x80067a1c | 0, 1);
+    ram.w32(0x80067a1c | 0, 6);
     ram.w32(0x80067a2c | 0, 4);
     this.waves = new Waves(ram, ram.r32(header + 8), G.player);
     this.physics = new ObjectPhysics(this);
@@ -2153,11 +2153,11 @@ export class GoolRuntime {
           break;
         }
         case 0x48: callA(() => {
-          // FUN_80025FDC(B, &A): a camera message B with its arguments from A (0x500 / 0x600: 3, 0x700: 2, 0x800: none,
+          // FUN_80025FDC(B, &A): a camera message B with its arguments from A (0x500 / 0x600: 3,
           // else 1), handled by the camera's next update (FUN_8002609C in camera_update)
           const a = this.refC(obj, w >>> 12);
           const kind = ram.r32(this.refC(obj, w));
-          const n = kind === 0x500 || kind === 0x600 ? 3 : kind === 0x700 ? 2 : kind === 0x800 ? 0 : 1;
+          const n = kind === 0x500 || kind === 0x600 ? 3 : 1;
           const args = Array.from({ length: n }, (_, i) => ram.r32(a + 4 * i));
           if (this.cameraMessage) this.cameraMessage(kind, args);
         }); break;

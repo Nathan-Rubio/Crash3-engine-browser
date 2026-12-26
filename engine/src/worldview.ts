@@ -15,7 +15,7 @@ import { TABLE_HEAD, WORLD_STRIDE, type PrimitiveList, type WorldMesh } from "./
 import type { GameCamera } from "./gamecamera.ts";
 import { PAD, type Player, shrunkProjection } from "./player.ts";
 import type { LevelCarry } from "./gool/runtime.ts";
-import { ADDITIVE_KIND, objectMesh, type ObjectDraw } from "./objmesh.ts";
+import { FAR_KIND, SCREEN_DEPTH, forcedBlend, objectMesh, type ObjectDraw } from "./objmesh.ts";
 import { listedTriangles, type DrawLists } from "./slst.ts";
 import type { ParticleField } from "./effects.ts";
 
@@ -45,38 +45,28 @@ uniform uint uTimer;
 uniform int uLodShift[32];
 uniform bool uModel;   // an object model (objmesh.ts): aTexture bit 30 = no flash colour, bit 31 = one-sided
 uniform vec4 uFlash;   // the object's flash colour (0-1) and how far toward it (DPCT by obj+0x26, 80043554)
-// the zone's world renderer (FUN_80020A24, gamecamera.ts renderSettings): 0 = the default one; 8 = water (8004299C,
-// triangles 80042AB8, quads 80042B7C, wave 800429D0, colours 80042B44 / 80042C2C); 0x20 = colours toward a far colour
-// with depth (8004399C, 800439D4 / 80043A84); 0x8000 = marked vertices' colours a fixed way toward one (80044980,
-// 800449B0 / 80044A04); 0x200 = waves up and down, and a fade near the camera (80043B5C); 0x40 = a pulse, and a fade
-// near the camera (80043D54); 0x100 = light from two objects (80042C70)
+// the zone's world renderer (Crash 3 80021E94, gamecamera.ts renderSettings): 0 = the default one; 8 = water (setup
+// 80041E1C, triangles 80041C64, quads 80041D28, wave 80041B7C, colours 80041CF0 / 80041DD8); 0x8000000 = moving light:
+// the same wave, and colours toward a far colour by its sine (80043004, 800428D0 / 800429E4, 80042994 / 80042ADC);
+// 0x40 = a pulse, and a fade near the camera (80041E58, 80042648 / 80042764); 0x800004 = dark, two lights (80041E88,
+// 80042EF8 / 80042F70). Crash 2's 0x20, 0x100, 0x200, 0x8000 and 0x200000 are gone.
 uniform int uRenderer;
 uniform ivec2 uWaterArgs;   // property 0x1B8: timer shift, size shift
 uniform int uWaterSin[17];  // the game's sine at 0, 64, ..., 1024
-uniform uint uWaterColor;   // g[136] (8006CD90) & 0xFFFFFF, r in the low byte; 0 = none
+uniform uint uWaterColor;   // 80067A10 & 0xFFFFFF (80069118 under flag 8), r in the low byte; 0 = none
 uniform ivec3 uFarColor;    // RFC, GFC, BFC as colour bytes
-uniform ivec3 uCue;         // 0x20: depth shift, start depth; 0x8000, 0x200000: the amount (IR0) in x
-// 0x800004 (80044A70, per polygon 80044E48 / 80044EC0, per vertex 80044BB4): the two light points 80062A58 /
-// 80062A60 (y << 16 | x, camera-relative, world units) and their z, and the camera (g_cameraPos >> 8; 0 for skies)
+// 0x800004: the two light points 80067700 / 80067708 (y << 16 | x, camera-relative, world units) and their z, all in
+// quarters (80041E94-80041EE8), and the camera in quarters (g_cameraPos >> 10; 0 for skies)
 uniform ivec4 uDarkLights;
 uniform ivec3 uDarkCam;
-// 0x200 (vertices 80043B74 / 80043C48): the 16 wave bytes (world_wave_phases_update 8002FB84) and, for skies (no zone
-// offset), the camera's x + y in world units (scratch 204)
-uniform int uWave[16];
-uniform int uWaveCam;
+uniform int uWaveCam;       // for skies (no zone offset): the camera's x + z in world units (scratch 204)
 // the raised ground (ground.ts): aFirst.xy is the vertex's place along the polygon's first two sides, in eighths
 uniform bool uGround;
-// 0x200 and 0x40: how far past screen depth 600 the near fade reaches (928 / 728: 80043DA0, 80043EC0); 0x40's pulse,
-// the IR0 its marked vertices take (80043D54)
-uniform int uNear;
-uniform int uPulse;
-// 0x100 (per vertex 80042D10): the light away from the objects (g[50] split as 80042C70 does, IR units: byte 2 is
-// red) and at them (g[51]'s bytes as RGBC: byte 0 is red)
-uniform ivec3 uLightA;
-uniform ivec3 uLightB;
-// emitter kinds 4 and 5 (objmesh.ts ModelLight, 8004075C / 80040948): 0 for the others
+uniform int uPulse;         // 0x40's pulse, the IR0 its marked vertices take (80041E58)
+uniform int uLodStep;       // 800676E0 (scenery.ts LOD_SHIFTS)
+// emitter kinds 3 and 4 (objmesh.ts ModelLight): 0 for the others
 uniform int uKind;
-uniform bool uAdditive;     // emitter kind 2 (8003FB84): every polygon in blend mode 1
+uniform int uForce;         // emitter kinds 1, 2 and 7: every polygon in blend mode 1; kind 7's shade: 2
 uniform ivec3 uLightRow1;   // light matrix rows 1 and 3 in model space
 uniform ivec3 uLightRow3;
 uniform ivec3 uLightFar;    // the flash colour bytes (far colour, setup 8004351C)
@@ -106,11 +96,11 @@ flat out int vBlend;     // 3 = opaque
 
 uint word(uint i) { return texelFetch(uTable, ivec2(int(i & 1023u), int(i >> 10)), 0).r; }
 
-// 800429D0: the phase is the world x + z in steps of 16 (turned the other way where bit 9 of the sum is set) plus the
-// game timer >> shift, 64 steps to a turn; the vertex moves by the game's sine and cosine at that phase, << 16 >> size
-// (with 21 or 22, the only sizes on the disc, that is x and z; smaller sizes would reach y in the packed word)
-vec2 waterWave(vec3 p) {
-  int sum = int(p.x) + int(p.z);
+// 80041B7C: the phase is the world x + z in steps of 16 (turned the other way where bit 9 of the sum is set) plus the
+// game timer >> shift, 64 steps to a turn; the vertex moves by the game's sine and cosine at that phase, << 16 >> size, in
+// quarters of a world unit's scale. level: the table entry read last (its t9), the moving light's IR0
+vec2 waterWave(vec3 p, out int level) {
+  int sum = int(p.x) + int(p.z) + uWaveCam;
   int a = (sum >> 4) + int(uTimer >> uint(uWaterArgs.x));
   int phase = ((sum >> 4) & 0x20) != 0 ? -a : a;
   int i = phase & 15;
@@ -118,7 +108,8 @@ vec2 waterWave(vec3 p) {
   int c = (uWaterSin[16 - i] << 16) >> uWaterArgs.y;
   int q = (phase >> 4) & 3;
   ivec2 d = q == 0 ? ivec2(s, c) : q == 1 ? ivec2(c, -s) : q == 2 ? ivec2(-s, -c) : ivec2(-c, s);
-  return vec2(d);
+  level = (q & 1) == 0 ? uWaterSin[i] : uWaterSin[16 - i];
+  return vec2(4 * d);
 }
 
 // The GTE's DPCS with sf = 1 (cop2 0x780010): each colour byte moves toward the far colour by IR0 / 4096 (IR0 is the
@@ -132,19 +123,12 @@ vec3 depthCueTo(vec3 rgb, ivec3 far, int ir0) {
 }
 vec3 depthCue(vec3 rgb, int ir0) { return depthCueTo(rgb, uFarColor << 4, ir0); }
 
-// 0x800004: the distance to a light point as 80044BB4 takes it, |dz| + |dy| + |dx|, y and x from the packed words'
-// difference (y << 16 | x, so y takes x's borrow)
+// 0x800004: the distance to a light point as 80042C58 takes it, |dz| + |dy| + |dx|, y and x from the packed words'
+// difference (y << 16 | x, so y takes x's borrow), in quarters
 int lightDistance(ivec3 r, int point, int z) {
   uint packed = (uint(r.y) << 16) | (uint(r.x) & 0xffffu);
   int d = int(packed - uint(point));
   return abs(r.z - z) + abs(d >> 16) + abs((d << 16) >> 16);
-}
-
-// 0x100's light colour (IR1-3: colour × 16) between the colour at the objects (RGBC b) and away (far colour a, IR
-// units): DPCS with IR0 = t
-ivec3 lightBetween(ivec3 b, ivec3 a, int t) {
-  ivec3 ir = clamp(a - (b << 4), -0x8000, 0x7fff);
-  return clamp((ir * t + (b << 16)) >> 12, -0x8000, 0x7fff);
 }
 
 // The lit kinds' colour for one side: brightness ((IR1 + 4096) · 7 + 8192) >> 4 (>> 5 behind) less the flash
@@ -165,19 +149,20 @@ void main() {
   vColor = aColor.rgb;
   // world vertices carry y bits 2-3 in the colour's fourth byte (worldmesh.ts)
   uint marks = uModel ? 0u : uint(aColor.a * 255.0 + 0.5);
-  if (!uModel && uRenderer == 8) {
-    if ((marks & 1u) != 0u) position.xz += waterWave(position);
-    if ((marks & 2u) != 0u && uWaterColor != 0u)
+  int level = 0;
+  if (!uModel && (uRenderer == 8 || uRenderer == 0x8000000)) {
+    vec2 wave = waterWave(position, level);
+    if ((marks & 1u) != 0u) position.xz += wave;
+    // 0x8000000: all but y bit 3's vertices go toward the far colour by the wave (80042994)
+    if (uRenderer == 0x8000000 && (marks & 2u) == 0u) vColor = depthCue(vColor, level);
+    if (uRenderer == 8 && (marks & 2u) != 0u && uWaterColor != 0u)
       vColor = vec3(float(uWaterColor & 255u), float((uWaterColor >> 8) & 255u), float((uWaterColor >> 16) & 255u)) / 255.0;
   }
-  // what a draw list leaves out (slst.ts under): only polygons this far away, and none the waves move
-  if (uBeyond > 0.0 && ((uMatrix * vec4(aDepthPoint, 1.0)).w < uBeyond || (uRenderer == 0x200 && (marks & 4u) != 0u))) {
+  // what a draw list leaves out (slst.ts under): only polygons this far away
+  if (uBeyond > 0.0 && (uMatrix * vec4(aDepthPoint, 1.0)).w < uBeyond) {
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     return;
   }
-  // 0x200: marked vertices (y bit 2) move up by the wave byte at ((x + y) >> 4) & 15, world x + y (80043B74)
-  if (!uModel && uRenderer == 0x200 && (marks & 1u) != 0u)
-    position.y += float(uWave[((int(position.x) + int(position.y) + uWaveCam) >> 4) & 15]);
   gl_Position = uMatrix * vec4(position, 1.0);
   if (uModel) gl_Position.x += aFirst.z * 3.0 / 256.0 * gl_Position.w; // render mode 8 (8003EA6C), of 512 across
   if (uModel && uDepthShift != 0.0) {
@@ -186,54 +171,27 @@ void main() {
     float f = min(max(gl_Position.w + uDepthShift, min(gl_Position.w, ${NEAR + 1}.0)), ${FAR * 0.99}.0);
     gl_Position.z = (${(FAR + NEAR) / (FAR - NEAR)} + ${(-2 * FAR * NEAR) / (FAR - NEAR)} / f) * gl_Position.w;
   }
-  if (!uModel && uRenderer == 0x20) {
-    // the vertex's screen depth (SZ, held to 0-65535) past the start, << shift; nearer vertices keep their colour
-    int d = clamp(int(gl_Position.w), 0, 0xffff) - uCue.y;
-    if (d >= 0) vColor = depthCue(vColor, d << uCue.x);
-  }
-  // 0x200000 while g[149] is set (800459A8 / 80045AB4), a flash of lightning: every vertex goes by g[149] toward white
-  // (far colour 4080 with y bit 2) or dark grey (512 without)
-  if (!uModel && uRenderer == 0x200000) vColor = depthCueTo(vColor, ivec3((marks & 1u) != 0u ? 4080 : 512), uCue.x);
-  if (!uModel && uRenderer == 0x8000 && (marks & 2u) != 0u) vColor = depthCue(vColor, uCue.x);
   vBlack = 0.0;
-  if (!uModel && uRenderer == 0x40 && ((marks >> 2) & 2u) != 0u) {
-    // 0x40, a polygon with a vertex marked y bit 3 (80043E54): those vertices go toward black by the pulse
-    if ((marks & 2u) != 0u) vColor = depthCue(vColor, uPulse);
-  } else if (!uModel && ((uRenderer == 0x40 && ((marks >> 6) & 1u) != 0u) || (uRenderer == 0x200 && ((marks >> 4) & 2u) != 0u))) {
-    // the near fade (80043DA0 / 80043EC0), for 0x40 polygons whose first vertex has y bit 2 and 0x200 polygons whose
-    // vertices all have y bit 3: from depth 600 + reach to 600 toward the far colour by (reach − (depth − 600)) << 5,
-    // black nearer; a polygon left all black is not drawn (80042390)
-    int z = clamp(int(gl_Position.w), 0, 0xffff) - 600;
-    if (uNear - z >= 0) vColor = z <= 0 ? vec3(0.0) : depthCue(vColor, (uNear - z) << 5);
+  if (!uModel && uRenderer == 0x40 && ((marks >> 2) & 1u) != 0u) {
+    // 0x40, a polygon with a vertex marked y bit 2 (80042718): those vertices go toward black by the pulse
+    if ((marks & 1u) != 0u) vColor = depthCue(vColor, uPulse);
+  } else if (!uModel && uRenderer == 0x40 && ((marks >> 6) & 2u) != 0u) {
+    // the near fade (80042664), for the other polygons whose first vertex has y bit 3: from depth 332 to 150 (in
+    // quarters) toward black by (182 - (depth - 150)) << 5, black nearer; left all black, it is not drawn (80042708)
+    int z = clamp(int(gl_Position.w * 0.25), 0, 0xffff) - 150;
+    if (182 - z >= 0) vColor = z <= 0 ? vec3(0.0) : depthCue(vColor, (182 - z) << 5);
     if (all(equal(ivec3(vColor * 255.0 + 0.5), ivec3(0)))) vBlack = 1.0;
-  }
-  if (!uModel && uRenderer == 0x100) {
-    if ((marks & 2u) != 0u) {
-      // y bit 3: toward g[136]'s colour by g[137], as 0x8000 does (80042E50)
-      vColor = depthCue(vColor, uCue.x);
-    } else if ((marks & 1u) == 0u) {
-      // each object gives 4096 − distance (held at 0, 80042D24); the light is g[51]'s colour where they reach 4096,
-      // g[50]'s where neither reaches, between them else; the vertex colour is multiplied by it (DCPL, IR0 = 0).
-      // (y bit 2 alone: the game computes nothing and the vertex takes the GTE's last colour, the vertex before it
-      // or the polygon drawn before; that order is not kept here, so the colour stays as it is)
-      ivec3 at = ivec3(round(aPosition)) - uDarkCam;
-      int s = max(4096 - lightDistance(at, uDarkLights.x, uDarkLights.y), 0)
-        + max(4096 - lightDistance(at, uDarkLights.z, uDarkLights.w), 0);
-      ivec3 light = s == 0 ? uLightA : 4096 - s <= 0 ? uLightB << 4 : lightBetween(uLightB, uLightA, 4096 - s);
-      ivec3 c = ivec3(vColor * 255.0 + 0.5);
-      vColor = vec3(clamp((((c * light) << 4) >> 12) >> 4, 0, 255)) / 255.0;
-    }
   }
   vFlatBlack = 0;
   if (!uModel && uRenderer == 0x800004) {
-    // the polygon's first vertex picks the lights: one is used only if it is within 5600 of it; then each vertex
-    // takes 4800 − distance from each (held at 0)
-    ivec3 first = ivec3(round(aFirst)) - uDarkCam, at = ivec3(round(aPosition)) - uDarkCam;
-    bool near1 = lightDistance(first, uDarkLights.x, uDarkLights.y) <= 5600;
-    bool near2 = lightDistance(first, uDarkLights.z, uDarkLights.w) <= 5600;
-    int light = (near1 ? max(4800 - lightDistance(at, uDarkLights.x, uDarkLights.y), 0) : 0)
-      + (near2 ? max(4800 - lightDistance(at, uDarkLights.z, uDarkLights.w), 0) : 0);
-    // none near and no vertex marked: a flat black polygon, no texture (GPU 0x20 / 0x28, 80044D98)
+    // the polygon's first vertex picks the lights: one is used only if it is within 2100 quarters of it; then each
+    // vertex takes 4 (1300 - distance) from each (held at 0)
+    ivec3 first = (ivec3(round(aFirst)) >> 2) - uDarkCam, at = (ivec3(round(aPosition)) >> 2) - uDarkCam;
+    bool near1 = lightDistance(first, uDarkLights.x, uDarkLights.y) <= 2100;
+    bool near2 = lightDistance(first, uDarkLights.z, uDarkLights.w) <= 2100;
+    int light = 4 * ((near1 ? max(1300 - lightDistance(at, uDarkLights.x, uDarkLights.y), 0) : 0)
+      + (near2 ? max(1300 - lightDistance(at, uDarkLights.z, uDarkLights.w), 0) : 0));
+    // none near and no vertex marked: a flat black polygon, no texture (GPU 0x20 / 0x28, 80042E10)
     if (!near1 && !near2 && ((marks >> 2) & 3u) == 0u) vFlatBlack = 1;
     // y bit 3: 1227 more (409, and the branch's delay slot adds 818); y bit 2 alone: the colour as it is
     if ((marks & 2u) != 0u) light += 1227;
@@ -248,13 +206,14 @@ void main() {
     uint w = ((c.r | (c.g << 8) | (c.b << 16)) >> uint(uSplit.z)) & uint(uSplit.w);
     vSplitColor = vec3(float(w & 255u), float((w >> 8) & 255u), float((w >> 16) & 255u)) / 255.0;
   }
-  if (uModel && uKind == 0 && (aTexture & 0x40000000u) == 0u && uFlash.w != 0.0) {
+  if (uModel && uKind < 3 && (aTexture & 0x40000000u) == 0u && uFlash.w != 0.0) {
     vColor = clamp(vColor + (uFlash.rgb - vColor) * uFlash.w, 0.0, 1.0);
     vSplitColor = clamp(vSplitColor + (uFlash.rgb - vSplitColor) * uFlash.w, 0.0, 1.0);
   }
+  if (uModel && uKind == 1) vColor *= clamp((gl_Position.w - 3072.0) / 2048.0, 0.0, 1.0); // 8003FA9C
   vFront = vColor;
   vBack = vColor;
-  if (uModel && uKind != 0) {
+  if (uModel && uKind >= 3) {
     // the normal: the colour word's signed bytes << 5, through the light matrix (MVMVA sf = 1, held to 16 bits)
     ivec3 n = ((ivec3(aColor.rgb * 255.0 + 0.5) << 24) >> 24) << 5;
     int ir1 = clamp((uLightRow1.x * n.x + uLightRow1.y * n.y + uLightRow1.z * n.z) >> 12, -0x8000, 0x7fff);
@@ -266,12 +225,12 @@ void main() {
   uint corner = (aTexture >> 12) & 3u;
   uint base = uModel ? (aTexture >> 14) & 0xffffu : aTexture >> 14;
   vTexture = uvec4(0u);
-  vBlend = uAdditive ? 1 : 3;
+  vBlend = uForce != 0 ? uForce : 3;
   vUv = vec2(0.0);
   if (texture == 0u) return;
-  // the distance table index: the sum of the three screen depths >> 11 (past the table: its last entry)
+  // the distance table index: the mean of the three screen depths >> 5 >> the zone's step (past the table: its last entry)
   float depth = max(0.0, (uMatrix * vec4(aDepthPoint, 1.0)).w);
-  int shift = uLodShift[clamp(int(3.0 * depth) >> 11, 0, 31)];
+  int shift = uLodShift[clamp((int(depth) >> 5) >> uLodStep, 0, 31)];
   uint animations = base + ${TABLE_HEAD}u;
   uint index = texture & 0x7ffu;
   if ((texture & 0x800u) != 0u) {
@@ -308,7 +267,7 @@ void main() {
   }
   uint layer = word(base + 2u + ((page >> 10) & 7u));
   vTexture = uvec4(layer, ((page >> 7) & 3u) | ((page & 3u) << 2), (clut & 0x3fu) * 16u, (clut >> 6) & 0x7fu);
-  if (!uAdditive) vBlend = int((page >> 5) & 3u);
+  if (uForce == 0) vBlend = int((page >> 5) & 3u);
 }`;
 
 // Pages are raw 64 KB chunks, 512 bytes x 128 rows. Like the PS1 GPU: find the texel, then its palette entry.
@@ -322,13 +281,13 @@ uniform bool uTextured;
 // texels in one pass, for drawing in the game's order: the alpha is how much of the picture stays under it
 uniform int uMode;
 uniform bool uFlip;    // a mirrored object: the other winding is the front
-// emitter kinds 4 and 5: the colour and blending go by the side facing the camera. Polygons whose texture has no
-// blend mode (bits 0) are drawn additive from the front, and from behind opaque (kind 4) or subtractive (kind 5);
-// with a blend mode they are opaque, and kind 5 drops one-sided ones from behind (80040AE4); kind 4 never culls.
+// emitter kinds 3 and 4 (4 and 5 in Crash 2): the colour and blending go by the side facing the camera. Polygons whose texture has no
+// blend mode (bits 0) are drawn additive from the front, and from behind opaque (kind 3) or subtractive (kind 4);
+// with a blend mode they are opaque, and kind 4 drops one-sided ones from behind; kind 3 never culls.
 uniform int uKind;
-uniform bool uAdditive; // emitter kind 2: untextured polygons blend too
+uniform int uForce; // emitter kinds 1, 2 and 7: untextured polygons blend too
 uniform ivec4 uSplit;  // render mode 6 (see the vertex shader): the part where level − y >= 0 takes vSplitColor
-uniform int uSplitPart; // 1: only the part above the level; 2: only the part under it (each has its own depth shift)
+uniform int uSplitPart; // 1: only the part above the level; 2: only the part under it (each has its own depth shift); 3: the part above, in the under part's colours (a reflection)
 flat in int vFlatBlack;
 in float vBlack;
 flat in vec3 vFront;
@@ -350,8 +309,8 @@ void main() {
   // vertex order (objmesh.ts) the front is clockwise in GL's terms, so GL's front-facing side is the one dropped;
   // a mirrored object turns its winding over on screen, and so does the test.
   bool front = gl_FrontFacing == uFlip;
-  if (uKind == 0 ? vOneSided != 0u && !front : uKind == 5 && vOneSided != 0u && vBlend != 0 && !front) discard;
-  int blend = uKind == 0 ? vBlend : vBlend != 0 ? 3 : front ? 1 : uKind == 5 ? 2 : 3;
+  if (uKind < 3 ? vOneSided != 0u && !front : uKind == 4 && vOneSided != 0u && vBlend != 0 && !front) discard;
+  int blend = uKind < 3 ? vBlend : vBlend != 0 ? 3 : front ? 1 : uKind == 4 ? 2 : 3;
   if (vBlack > 0.9999) discard;
   if (uSplitPart != 0 && (float(uSplit.y) - vSplitY >= 0.0) != (uSplitPart == 2)) discard;
   if (vFlatBlack != 0) {
@@ -359,8 +318,8 @@ void main() {
     color = vec4(0.0, 0.0, 0.0, uMode == 3 ? 0.0 : 1.0);
     return;
   }
-  bool semi = uAdditive && vTexture.x == 0u;
-  vec3 shade = uKind != 0 ? (front ? vFront : vBack) : uSplit.x != 0 && float(uSplit.y) - vSplitY >= 0.0 ? vSplitColor : vColor;
+  bool semi = uForce != 0 && vTexture.x == 0u;
+  vec3 shade = uKind >= 3 ? (front ? vFront : vBack) : uSplit.x != 0 && (uSplitPart == 3 || float(uSplit.y) - vSplitY >= 0.0) ? vSplitColor : vColor;
   vec3 rgb = shade;
   if (uTextured && vTexture.x != 0u) {
     ivec2 uv = ivec2(floor(vUv + 0.001)) & ivec2(255, 127);
@@ -449,16 +408,23 @@ interface Gpu {
   under?: Listed;
 }
 
-interface Listed { buffer: WebGLBuffer; groups: WorldMesh["groups"]; list: Uint16Array; world: number; waves: boolean }
+interface Listed { buffer: WebGLBuffer; groups: WorldMesh["groups"]; list: Uint16Array; world: number }
 
-/** The depth whose polygons go in ordering-table slot `slot` (1904 − (SZ1 + SZ2 + SZ3) / 32), within the view's planes. */
-const slotDepth = (slot: number) => Math.max(NEAR + 1, Math.min(FAR * 0.99, slot <= 0 ? FAR : ((1904 - slot) * 32) / 3));
+/** The depth whose polygons go in ordering-table slot `slot` (1904 − the mean depth / 32; Crash 3 80041744, 8003CB24), within the view's planes. */
+const slotDepth = (slot: number) => Math.max(NEAR + 1, Math.min(FAR * 0.99, slot <= 0 ? FAR : (1904 - slot) * 32));
 
 /**
  * The slot of a polygon whose three depths sum to 0: obj+0x118 + 1904 for models and sprites (8003DC88), obj+0x118 +
  * 0x800 − H / 2 for text (80018900).
  */
 const slotBase = (d: ObjectDraw, h: number) => d.order + (d.text ? 0x800 - (h >> 1) : 1904);
+/**
+ * How many slots nearer than slotBase a polygon goes, its three depths adding up to `sum`: their mean / 32 for sprites and
+ * models (Crash 3 8003CB24, 8003D5D8), with models in screen space at 16 times the depth they are drawn at here; all three
+ * / 32 for text (800192F8).
+ */
+const slotsOff = (d: ObjectDraw, sum: number) =>
+  Math.floor(d.text ? sum / 32 : (sum * (d.screen && !d.quads ? SCREEN_DEPTH : 1)) / 96);
 /** A slot as the emitters hold it (8003EBEC-8003EC64, 80018924). */
 const holdSlot = (slot: number) => Math.max(0, Math.min(LAST_SLOT, slot));
 /**
@@ -469,7 +435,7 @@ const holdSlot = (slot: number) => Math.max(0, Math.min(LAST_SLOT, slot));
 export const LAST_SLOT = 2047;
 
 /** The slot of a screen-space draw, all of it at SZ = H. */
-export const screenSlot = (d: ObjectDraw, h: number) => holdSlot(slotBase(d, h) - ((3 * h) >> 5));
+export const screenSlot = (d: ObjectDraw, h: number) => holdSlot(slotBase(d, h) - slotsOff(d, 3 * h));
 
 /**
  * Screen-space draws from the back to the front, as the game's ordering table puts them over each other: they lie at
@@ -484,7 +450,7 @@ function screenOrder(draws: ObjectDraw[], h: number): ObjectDraw[] {
 
 export class WorldView {
   textured = true;
-  /** The zones' world renderers (FUN_80020A24); off: the default one everywhere. */
+  /** The zones' world renderers (Crash 3 80021E94); off: the default one everywhere. */
   effects = true;
   /** The highlight table (uSpec) is sent once: it is the executable's, the same in every level. */
   private specLoaded = false;
@@ -557,9 +523,9 @@ export class WorldView {
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "link");
     this.program = program;
-    for (const name of ["uMatrix", "uTable", "uTimer", "uLodShift", "uPages", "uTextured", "uMode", "uModel", "uFlash", "uFlip", "uKind", "uAdditive", "uSplit", "uSplitRow", "uSplitPart", "uDepthShift", "uLightRow1", "uLightRow3", "uLightFar", "uLightAmount", "uSpec",
-      "uRenderer", "uWaterArgs", "uWaterSin", "uWaterColor", "uFarColor", "uCue", "uDarkLights", "uDarkCam", "uWave",
-      "uWaveCam", "uBeyond", "uNear", "uPulse", "uLightA", "uLightB", "uGround"]) {
+    for (const name of ["uMatrix", "uTable", "uTimer", "uLodShift", "uPages", "uTextured", "uMode", "uModel", "uFlash", "uFlip", "uKind", "uForce", "uSplit", "uSplitRow", "uSplitPart", "uDepthShift", "uLightRow1", "uLightRow3", "uLightFar", "uLightAmount", "uSpec",
+      "uRenderer", "uWaterArgs", "uWaterSin", "uWaterColor", "uFarColor", "uDarkLights", "uDarkCam",
+      "uWaveCam", "uBeyond", "uPulse", "uLodStep", "uGround"]) {
       this.uniforms[name] = gl.getUniformLocation(program, name);
     }
     this.addControls();
@@ -932,11 +898,11 @@ export class WorldView {
    * Keeps a world to the polygons of the game's draw list (slst.ts), as world_render does; the depth buffer still
    * orders them. `world`: its place in the zone's world records. `as`: the game's list, or what goes under its gaps.
    */
-  private keepListed(mesh: Gpu, list: Uint16Array, world: number, waves: boolean, as: "listed" | "under" = "listed"): void {
+  private keepListed(mesh: Gpu, list: Uint16Array, world: number, as: "listed" | "under" = "listed"): void {
     const kept = mesh[as];
-    if (!mesh.pieces || (kept?.list === list && kept.world === world && kept.waves === waves)) return;
+    if (!mesh.pieces || (kept?.list === list && kept.world === world)) return;
     const gl = this.gl;
-    const firsts = listedTriangles(list, world, mesh.pieces, mesh.triangles ?? 0, waves ? mesh.waved : undefined);
+    const firsts = listedTriangles(list, world, mesh.pieces, mesh.triangles ?? 0);
     const buffer = kept?.buffer ?? gl.createBuffer()!;
     gl.bindVertexArray(mesh.vao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer);
@@ -947,82 +913,7 @@ export class WorldView {
       while (at < firsts.length && firsts[at] < first + count) at++;
       return [3 * start, 3 * (at - start)];
     });
-    mesh[as] = { buffer, groups, list, world, waves };
-  }
-
-  private waveOrder: {
-    list: Uint16Array; worlds: ((Gpu & { sky: boolean }) | undefined)[]; buffer: WebGLBuffer;
-    runs: { mesh: Gpu; subtracts: boolean; from: number; count: number }[];
-  } | null = null;
-
-  /**
-   * The polygons the 0x200 renderer's waves move (the river levels' water), in the order of the game's draw list. Their
-   * sheets lie close over each other (the foam at a waterfall's foot is 32 units above the water) and the waves lift
-   * each vertex by up to 127, so a depth buffer lets the lower ones cut through in patches that change every frame. The
-   * game puts whole polygons over each other: world_render takes the list from its end, and never links a polygon into
-   * a nearer slot than those before it (80042948-80042980), so the list's order is the drawing order. Here they are
-   * tested against the rest of the picture's depths, not against each other's, which go into the depth buffer after.
-   */
-  private drawWaves(worlds: ((Gpu & { sky: boolean }) | undefined)[], list: Uint16Array, matrix: Float32Array): void {
-    const gl = this.gl;
-    const u = this.uniforms;
-    let order = this.waveOrder;
-    if (!order || order.list !== list || order.worlds.some((w, i) => w !== worlds[i])) {
-      const indices: number[] = [];
-      const runs: NonNullable<typeof this.waveOrder>["runs"] = [];
-      const added = new Set<string>();
-      for (const id of list) {
-        const mesh = worlds[id >> 13];
-        if (!mesh?.pieces || !mesh.waved || mesh.sky) continue;
-        const kind = (id >> 11) & 3;
-        const poly = (id & 0x7ff) + (kind ? mesh.triangles ?? 0 : 0);
-        if (!mesh.waved[poly]) continue;
-        // of a quad listed in part, both halves (slst.ts `under`)
-        for (const half of kind ? [0, 1] : [0]) {
-          const first = mesh.pieces[2 * poly + half];
-          const key = `${id >> 13}:${first}`;
-          if (first < 0 || added.has(key)) continue;
-          added.add(key);
-          const subtracts = [2, 4].some((g) => first >= mesh.groups[g][0] && first < mesh.groups[g][0] + mesh.groups[g][1]);
-          let run = runs[runs.length - 1];
-          if (!run || run.mesh !== mesh || run.subtracts !== subtracts) runs.push((run = { mesh, subtracts, from: indices.length, count: 0 }));
-          indices.push(first, first + 1, first + 2);
-          run.count += 3;
-        }
-      }
-      order = { list, worlds: [...worlds], buffer: this.waveOrder?.buffer ?? gl.createBuffer()!, runs };
-      this.waveOrder = order;
-      gl.bindVertexArray(null);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, order.buffer);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Uint32Array.from(indices), gl.DYNAMIC_DRAW);
-    }
-    if (!order.runs.length) return;
-    gl.activeTexture(gl.TEXTURE1);
-    gl.uniformMatrix4fv(u.uMatrix, false, matrix);
-    const drawRun = (run: { mesh: Gpu; from: number; count: number }, mode: number) => {
-      gl.bindVertexArray(run.mesh.vao);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, order.buffer);
-      gl.bindTexture(gl.TEXTURE_2D, run.mesh.table);
-      gl.uniform1i(u.uMode, mode);
-      gl.drawElements(gl.TRIANGLES, run.count, gl.UNSIGNED_INT, 4 * run.from);
-    };
-    gl.enable(gl.BLEND);
-    gl.depthMask(false);
-    for (const run of order.runs) {
-      gl.blendFunc(gl.ONE, gl.SRC_ALPHA);
-      drawRun(run, 3);
-      if (!run.subtracts) continue;
-      gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT);
-      gl.blendFunc(gl.ONE, gl.ONE);
-      drawRun(run, 2);
-      gl.blendEquation(gl.FUNC_ADD);
-    }
-    gl.disable(gl.BLEND);
-    // their solid texels' depths, for what is drawn after
-    gl.depthMask(true);
-    gl.colorMask(false, false, false, false);
-    for (const run of order.runs) drawRun(run, -1);
-    gl.colorMask(true, true, true, true);
+    mesh[as] = { buffer, groups, list, world };
   }
 
   /**
@@ -1089,7 +980,7 @@ export class WorldView {
       if (what === "blended") {
         const { forward } = this.axes();
         const slot = (d: ObjectDraw) => slotBase(d, h)
-          - (3 * forward.reduce((n, f, a) => n + f * (d.matrix[12 + a] - this.position[a]), 0)) / 32;
+          - slotsOff(d, 3 * forward.reduce((n, f, a) => n + f * (d.matrix[12 + a] - this.position[a]), 0));
         draws = draws.map((d) => ({ d, slot: slot(d) })).sort((a, b) => a.slot - b.slot).map(({ d }) => d);
       }
     }
@@ -1102,16 +993,20 @@ export class WorldView {
       const mesh = this.objectGpu(d);
       this.setObject(d, reflections);
       const matrix = this.objectMatrix(d, view, reflections);
-      // the ordering-table offset against the world and the other objects: b slots nearer is 32·b / 3 of depth (three
-      // SZ / 32). The part under the water (mode 6) and the reflection (mode 12) have an offset of their own
+      // the ordering-table offset against the world and the other objects: b slots nearer is 32·b of depth (the
+      // mean depth / 32). The part under the water (mode 6) and the reflection (mode 12) have an offset of their own
       const part = what === "solid" || what === "blended" ? what : "both";
       const under = d.under ?? d.order;
       const drawAt = (order: number) => {
-        gl.uniform1f(u.uDepthShift, (-32 * (slotBase(d, h) - d.order + order - 1904)) / 3);
+        gl.uniform1f(u.uDepthShift, -32 * (slotBase(d, h) - d.order + order - 1904));
         this.draw(mesh, matrix, false, part);
       };
-      if (reflections) drawAt(under);
-      else if (d.water && under !== d.order) {
+      if (d.mirror !== null) {
+        // modes 14 and 30: only what is above the water, and that again upside down (Crash 3 800409B4)
+        gl.uniform1i(u.uSplitPart, reflections ? 3 : 1);
+        drawAt(reflections ? under : d.order);
+        gl.uniform1i(u.uSplitPart, 0);
+      } else if (d.water && under !== d.order) {
         gl.uniform1i(u.uSplitPart, 1);
         drawAt(d.order);
         gl.uniform1i(u.uSplitPart, 2);
@@ -1153,10 +1048,10 @@ export class WorldView {
     }
     gl.uniform4f(u.uFlash, flash[0] / 255, flash[1] / 255, flash[2] / 255, flash[3]);
     gl.uniform1i(u.uFlip, Number(d.mirrored !== reflections));
-    gl.uniform1i(u.uKind, d.light ? d.kind : 0);
-    gl.uniform1i(u.uAdditive, Number(d.kind === ADDITIVE_KIND && !d.quads));
+    gl.uniform1i(u.uKind, d.light ? d.kind : d.kind === FAR_KIND && !d.quads ? FAR_KIND : 0);
+    gl.uniform1i(u.uForce, d.quads ? 0 : forcedBlend(d.kind));
     gl.uniform4i(u.uSplit, d.water?.[0] ?? 0, d.water?.[1] ?? 0, d.water?.[2] ?? 0, d.water?.[3] ?? 0);
-    if (d.water?.[0] === 2) gl.uniform3f(u.uSplitRow, d.matrix[1], d.matrix[5], d.matrix[9]);
+    if (d.water?.[0] === 2) gl.uniform3f(u.uSplitRow, ...((d.splitRow ?? [d.matrix[1], d.matrix[5], d.matrix[9]]) as [number, number, number]));
     if (d.light) {
       if (!this.specLoaded && this.player) {
         // the highlight table (8005C650, 128 bytes), from the executable in the runtime's memory
@@ -1174,7 +1069,7 @@ export class WorldView {
   /** Projection, view and the object's own matrix. */
   private objectMatrix(d: ObjectDraw, view: Float32Array, reflections: boolean): Float32Array {
     // the reflection: y → H − y in model space
-    const model = reflections ? mul4(d.matrix, new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, d.mirror!, 0, 1])) : d.matrix;
+    const model = reflections ? d.mirrored3 ?? mul4(d.matrix, new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, d.mirror!, 0, 1])) : d.matrix;
     if (!d.screen && !d.facing) return mul4(view, model);
     const camera = Float32Array.from(model);
     if (d.screen) {
@@ -1201,7 +1096,7 @@ export class WorldView {
     gl.uniform1i(u.uModel, 0);
     gl.uniform1i(u.uFlip, 0);
     gl.uniform1i(u.uKind, 0);
-    gl.uniform1i(u.uAdditive, 0);
+    gl.uniform1i(u.uForce, 0);
     gl.uniform4i(u.uSplit, 0, 0, 0, 0);
   }
 
@@ -1210,7 +1105,7 @@ export class WorldView {
   /**
    * The objects in the game's own order, for a level that draws no world (the title sequence): its pictures are flat
    * parts lying almost in one plane, put over each other by their ordering-table offsets (obj+0x118) alone, which a
-   * depth buffer cannot follow. Each polygon goes in slot obj+0x118 + 1904 − (SZ1 + SZ2 + SZ3) / 32, held to 0-2047
+   * depth buffer cannot follow. Each polygon goes in slot obj+0x118 + 1904 − its mean depth / 32, held to 0-2047
    * (8003EBE8-8003EC64; sprites 80044830; text by a formula of its own), and the slots are drawn from 0 up. A polygon
    * is linked in front of those already in its slot, so within a slot the first one added ends on top. The order they
    * are added in: the particle fields (before the objects update), text as each object updates, then the queue of
@@ -1238,7 +1133,7 @@ export class WorldView {
           sum += z;
         }
         // the emitters drop a polygon with a vertex at or behind the camera (8003EBD0-8003EBE4)
-        if (!behind) items.push({ slot: holdSlot(base - (sum >> 5)), part, k });
+        if (!behind) items.push({ slot: holdSlot(base - slotsOff(d, sum)), part, k });
       }
     });
     items.sort((a, b) => a.slot - b.slot || b.part - a.part || b.k - a.k);
@@ -1462,17 +1357,17 @@ export class WorldView {
     const place = zone ? this.camera!.drawList() : null;
     const list = place && this.lists?.at(place.eid, place.point);
     const listed = !!list;
-    const waves = this.setRenderer() === 0x200 && listed;
+    this.setRenderer();
     if (list) zone!.worlds.forEach((eid, i) => {
       const w = this.worlds.get(eid);
-      if (w) this.keepListed(w, list, i, waves && !w.sky);
-      if (w && !w.sky) this.keepListed(w, this.lists!.under(place.eid, place.point), i, false, "under");
+      if (w) this.keepListed(w, list, i);
+      if (w && !w.sky) this.keepListed(w, this.lists!.under(place.eid, place.point), i, "under");
     });
     const skies = shown.filter((w) => w.sky);
     // skies have no zone offset: the 0x800004 renderer measures their vertices as they are (zone_worlds_resolve)
     gl.uniform3i(u.uDarkCam, 0, 0, 0);
-    // and 0x200's wave adds the camera's x + y (scratch 192 + 196) to their camera-relative vertices
-    const cam8 = this.player ? [0, 1].map((a) => this.player!.runtime.ram.r32((0x80065cf0 + 4 * a) | 0) >> 8) : [0, 0];
+    // and the wave adds the camera's x + z (scratch 192 + 200) to their camera-relative vertices
+    const cam8 = this.player ? [0, 2].map((a) => this.player!.runtime.ram.r32((0x80065cf0 + 4 * a) | 0) >> 8) : [0, 0];
     gl.uniform1i(u.uWaveCam, cam8[0] + cam8[1]);
     // the sky lies behind everything, however near its dome is: it and what goes under the list's gaps get depths of
     // their own behind the world's, so neither can hide any of it
@@ -1486,7 +1381,7 @@ export class WorldView {
     for (const f of fields) if (!ordered && f.slot <= 1) this.drawField(f, true);
     gl.useProgram(this.program);
     const ram = this.player?.runtime.ram;
-    if (ram) gl.uniform3i(u.uDarkCam, ...([0, 1, 2].map((a) => ram.r32((0x80065cf0 + 4 * a) | 0) >> 8) as [number, number, number]));
+    if (ram) gl.uniform3i(u.uDarkCam, ...([0, 1, 2].map((a) => ram.r32((0x80065cf0 + 4 * a) | 0) >> 10) as [number, number, number]));
     const matrix = this.matrix(this.position);
     const draws = this.objectsShown ? (this.player?.draws() ?? []) : [];
     const under = (beyond: number, part: "solid" | "blended") => {
@@ -1514,7 +1409,6 @@ export class WorldView {
     if (ground) this.drawGround(ground, matrix, shown, list ?? null, zone?.worlds ?? []);
     let crash = false;
     if (!ordered) crash = this.drawObjects(matrix, draws, "solid");
-    if (waves) this.drawWaves(zone!.worlds.map((eid) => this.worlds.get(eid)), list!, matrix);
     for (const world of shown) if (!world.sky) this.draw(world, matrix, listed, "blended");
     if (listed) under(FAR_GAPS, "blended");
     const end = () => this.drawFrameEnd(drawn.cover, x0, y0, w, h);
@@ -1590,50 +1484,37 @@ export class WorldView {
     this.drawFullPicture(true);
   }
 
-  /** The zone's world renderer and its settings for this frame (FUN_80020A24); the default one without a camera. */
-  private setRenderer(): number {
+  /** The zone's world renderer and its settings for this frame (Crash 3 80021E94); the default one without a camera. */
+  private setRenderer(): void {
     const gl = this.gl;
     const u = this.uniforms;
-    const [g136, g137, g149] = this.player?.renderGlobals ?? [0, 0, 0];
-    const r = this.camera?.renderSettings(g149);
-    let renderer = r?.renderer ?? 0;
-    // 0x200000: the depth cue of 0x20 while g[149] is 0, else the lightning (8004599C)
-    if (renderer === 0x200000 && g149 === 0) renderer = 0x20;
+    const r = this.camera?.renderSettings();
+    const ram = this.player?.runtime.ram;
     // the raised ground's handlers take the place of whatever the zone asked for; its flat polygons are the default's
-    if (this.player?.ground) renderer = 0;
-    if (![8, 0x20, 0x8000, 0x800004, 0x200, 0x100, 0x40, 0x200000].includes(renderer) || !this.effects) renderer = 0;
+    const renderer = r && this.effects && !this.player?.ground ? r.renderer : 0;
     gl.uniform1i(u.uRenderer, renderer);
-    if (!r) return renderer;
-    // 0x200: the wave bytes main_loop made this frame (8002FB84); the near fade's reach, 928 for 0x200, 728 for 0x40
-    gl.uniform1iv(u.uWave, Array.from(this.player?.runtime.waveTable ?? new Uint8Array(16)));
-    gl.uniform1i(u.uNear, renderer === 0x40 ? 728 : 928);
-    // 0x40's setup (80043D54): the pulse from the game timer world_render gets (scratch 28): (timer << 7) & 0xFFF,
+    gl.uniform1i(u.uLodStep, r?.lodStep ?? 6);
+    if (!r) return;
+    // 0x40's setup (80041E58): the pulse from the game timer world_render gets (scratch 28): (timer << 7) & 0xFFF,
     // folded back past 2048
-    const ram0 = this.player?.runtime.ram;
-    const t = ((ram0 ? ram0.r32(0x80069034 | 0) : this.timer) << 7) & 0xfff;
+    const t = ((ram ? ram.r32(0x80069034 | 0) : this.timer) << 7) & 0xfff;
     gl.uniform1i(u.uPulse, t > 2048 ? 4096 - t : t);
-    // 0x100's setup (80042C70): g[50] (8006CC38) << 4 split into IR1-3 = bytes 2, 1, 0 × 16; g[51] (8006CC3C) as RGBC
-    const g50 = ram0 ? (ram0.r32(0x80068fc0 | 0) << 4) >>> 0 : 0, g51 = ram0 ? ram0.r32(0x80068fc4 | 0) >>> 0 : 0;
-    gl.uniform3i(u.uLightA, (g50 >>> 16) & 0xff0, (g50 >>> 8) & 0xff0, g50 & 0xff0);
-    gl.uniform3i(u.uLightB, g51 & 0xff, (g51 >>> 8) & 0xff, (g51 >>> 16) & 0xff);
     gl.uniform2i(u.uWaterArgs, r.water[0], r.water[1]);
     if (!this.waveSines) this.waveSines = this.camera!.waveSines();
     gl.uniform1iv(u.uWaterSin, this.waveSines);
-    gl.uniform1ui(u.uWaterColor, g136 & 0xffffff);
-    // the far colour: 0x20 splits property 0x1DE[0] (8004399C), 0x8000 and 0x100 split g[136] << 4 (80044980,
-    // 80042E50): RFC from bits 20-27, GFC 12-19, BFC 4-11 of the word; 0x800004's setup (80044A70) and 0x40's
-    // (80043D54) set it to black; 0x200's keeps the zone's, which camera_setup_matrices set (header +0x2B4, SetFarColor
-    // 8004EFC8)
-    const far = renderer === 0x8000 || renderer === 0x100 ? (g136 << 4) >>> 0 : renderer === 0x800004 || renderer === 0x40 ? 0 : r.cue[0] >>> 0;
-    const fog = this.camera?.zone?.fog;
-    if (renderer === 0x200 && fog) gl.uniform3i(u.uFarColor, fog[0], fog[1], fog[2]);
-    else gl.uniform3i(u.uFarColor, (far >>> 20) & 0xff, (far >>> 12) & 0xff, (far >>> 4) & 0xff);
-    const ram = this.player?.runtime.ram;
-    if (ram) gl.uniform4i(u.uDarkLights, ...([0, 4, 8, 12].map((o) => ram.r32((0x80067700 + o) | 0)) as [number, number, number, number]));
-    if (renderer === 0x8000 || renderer === 0x100) gl.uniform3i(u.uCue, g137, 0, 0);
-    else if (renderer === 0x200000) gl.uniform3i(u.uCue, g149, 0, 0);
-    else gl.uniform3i(u.uCue, r.cue[1], r.cue[2], 0);
-    return renderer;
+    gl.uniform1ui(u.uWaterColor, (this.player?.renderGlobals[0] ?? 0) & 0xffffff);
+    // the far colour: 80043004 splits 80067A10 (0x282C300 under this flag): RFC from bits 20-27, GFC 12-19, BFC 4-11;
+    // the setups of 0x40 and 0x800004 make it black
+    const far = renderer === 0x8000000 ? 0x282c300 : 0;
+    gl.uniform3i(u.uFarColor, (far >>> 20) & 0xff, (far >>> 12) & 0xff, (far >>> 4) & 0xff);
+    if (ram) {
+      const quarter = (o: number) => {
+        const v = ram.r32((0x80067700 + o) | 0);
+        return ((v >> 18) << 16) | (((v << 16) >> 18) & 0xffff);
+      };
+      const z = (o: number) => ram.r32((0x80067700 + o) | 0) >> 2;
+      gl.uniform4i(u.uDarkLights, quarter(0), z(4), quarter(8), z(12));
+    }
   }
   private waveSines: number[] | null = null;
 

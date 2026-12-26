@@ -12,8 +12,13 @@ export interface Scenery {
   origin: [number, number, number];
   /** Header +0xC = 1: a sky dome, drawn around the camera (FUN_80018290 gives it origin 0 in camera space). */
   sky: boolean;
-  /** x, y, z per vertex, relative to the origin (the low 4 bits of each are masked off, as the renderer does). */
-  positions: Int16Array;
+  /**
+   * x, y, z per vertex, relative to the origin (the low 4 bits of each are masked off, as the renderer does). Unsigned:
+   * Crash 3's world_render (80040ED8) shifts them right by 2 without their sign (80041140-80041170) and works in
+   * quarters of a world unit's scale, origins too (80018EBC), so a world can be 65,536 units wide; Crash 2 added them as
+   * they are, held to 16 bits.
+   */
+  positions: Uint16Array;
   /** Index into `colors` per vertex: y bits 0-1 << 8 | x bits 0-3 << 4 | z bits 0-3. */
   colorIndex: Uint16Array;
   /** Bits 2-3 of each vertex's y (not used by the default renderer). */
@@ -50,7 +55,7 @@ export function decodeScenery(items: Uint8Array[]): Scenery {
   // item 1: vertCount words (x | y << 16), stored backwards, then vertCount halfwords (z), forwards; the renderer
   // keeps a pointer between them (world record word 4) and reads word -(i + 1) and halfword i
   const v = view(items[1]);
-  const positions = new Int16Array(vertCount * 3);
+  const positions = new Uint16Array(vertCount * 3);
   const colorIndex = new Uint16Array(vertCount);
   const vertexFlags = new Uint8Array(vertCount);
   const zBase = vertCount * 4;
@@ -175,9 +180,9 @@ export function oddPolygon(s: Scenery, p: SceneryPoly): boolean {
 }
 
 /**
- * The distance table world_render copies to the scratchpad (8005C724, 32 bytes at 1F8000D0): the shift for a
- * polygon whose three screen depths add up to `sum` is byte sum >> 11. Past the table the game reads whatever follows
- * at 1F8000F0 (not looked at); this port uses the last byte.
+ * The distance table world_render copies to the scratchpad (Crash 3 8005D350, 32 bytes at 1F8000D0; Crash 2's bytes):
+ * the shift for a polygon is byte (its mean screen depth in world units >> 5) >> n (800417B0-800417DC; the depths are
+ * quarters there, times 1365 >> 15), where n is property 0x307 of the camera path, 6 without it (800676E0, 80021E94).
  */
 export const LOD_SHIFTS = [
   0x1d, 0x1d, 0x1d, 0x1d, 0x1b, 0x1b, 0x19, 0x19, 0x17, 0x17, 0x15, 0x15, 0x13, 0x13, 0x13, 0x13, 0x11, 0x11, 0x11, 0x11,

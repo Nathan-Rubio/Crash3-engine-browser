@@ -1,18 +1,20 @@
-// Crash 2's game camera, ported from SCUS_941.54. See CRASH2_RE_NOTES.md, "Zones and the game camera".
+// Crash 3's game camera, ported from SCUS_942.44 on top of Crash 2's. See CRASH3_RE_NOTES.md, "Camera modes", and
+// CRASH2_RE_NOTES.md, "Zones and the game camera". Function addresses here are Crash 3's where a comment says so, else
+// Crash 2's.
 //
-// A camera path is three property lists in a zone (camera items 3i, 3i+1, 3i+2): item 0 has the mode (0x29), the
-// points (0x4B, zone-relative world units), the SLST entry (0x103), the links to other paths (0x109) and more; item 1
-// has two angle triples per point (0x4B: the camera's angles and one more triple) and the per-progress settings
-// (distance window 0x142, look weights 0x183, limits 0x119, background 0x1FA...); item 2 a few more settings.
+// A camera path is three property lists in a zone (camera items 3i, 3i+1, 3i+2): item 0 has the mode (0x29, a bit), the
+// points (0x4B, zone-relative world units; 0x27F has as many values), the SLST entry (0x103), the links to other paths
+// (0x109) and more; item 1 has two angle triples per point (0x4B: the camera's angles and one more triple) and the
+// per-progress settings (distance window 0x142, look weights 0x183, limits 0x119, background 0x1FA...); item 2 a few more.
 // The camera keeps the player inside a distance window along its view by pulling forward or pushing back along its
 // path and across linked paths, eases there, then turns toward the player.
 //
-// Ported: camera_update (80026CA0) with every mode on the disc: 0 (8002271C), 2 (80022878), 3 (80022314), 4 (80021A08,
-// the warp room), 8 (800225C0) and 10 (80021F4C, level 08); the follow modes 6, 7 and 9 (8005B994: FUN_80022A5C,
-// FUN_80022E74, FUN_80022F58) the gates of types 3, 1 and 5 start (FUN_8002648C); the paths' events to the player
-// (property 0x198, FUN_80023084); camera_set_path (800200A8) with its walk over the path's spawn and kill lists (to
-// `spawns`, gool/spawnqueue.ts) but without its SLST and chunk work, and everything they call for the position and
-// rotation, with the look states (800237F8) that move the camera ahead of Crash by the way he goes.
+// Ported: camera_update (Crash 3 80028A78) with every mode on the disc: 1 (800247DC), 2 (80024918), 4 (8002444C),
+// 8 (800233DC, the warp room), 0x80 (800246A0), 0x200 (80023EBC), 0x400 (80023A94), 0x800 (80024124) and 0x1000
+// (80022EB4, the paths without points, a grid); the follow modes 0x20, 0x40 and 0x100 (80024AD4, 80024E80, 80024F54);
+// the paths' events to the player (property 0x198, 80025070); camera_set_path (800215E8) with its walk over the path's
+// spawn and kill lists (to `spawns`, gool/spawnqueue.ts) but without its SLST and chunk work, and everything they call
+// for the position and rotation, with the look states (800256D4) that move the camera ahead of Crash by the way he goes.
 import { crash2 } from "./addr.ts";
 import { entryName, type Nsf } from "./nsf.ts";
 import { propertyCount, propertyFind, propertyGet, propertyInt, propertyList, type PropertyList } from "./entity.ts";
@@ -45,7 +47,7 @@ export interface CamPath {
   zone: CamZone;
   index: number;
   items: [Item, Item, Item];
-  /** point count (0x4B) */
+  /** the number of points (the count of property 0x27F); a grid path has none in 0x4B, only its cells' count here */
   points: number;
 }
 
@@ -84,7 +86,7 @@ export function readZones(nsf: Nsf): Map<number, CamZone> {
         const bytes = e.items[first + i + k];
         return { bytes, list: propertyList(bytes) };
       }) as [Item, Item, Item];
-      zone.paths.push({ zone, index: i / 3, items, points: propertyCount(items[0].bytes, items[0].list, 0x4b, 0, 2) });
+      zone.paths.push({ zone, index: i / 3, items, points: propertyCount(items[0].bytes, items[0].list, 0x27f, 0, 2) });
     }
     zones.set(e.eid, zone);
   }
@@ -100,16 +102,17 @@ const modeOf = (p: CamPath) => get(p.items[0], 0x29, 0, 0, 2, 0);
 function placeOf(path: CamPath, progress: number): number[] {
   const i = progress >> 8;
   const o = path.zone.origin;
-  const p = find(path.items[0], 0x4b, 0, i, 2)!.values;
+  const p = find(path.items[0], 0x4b, 0, i, 2)?.values;
+  if (!p) return [0, 0, 0];
   const at = [0, 1, 2].map((a) => (o[a] + p[a]) * 256);
   const f = progress & 0xff;
   if (f && i + 1 < path.points) for (let a = 0; a < 3; a++) at[a] += ((o[a] + p[3 + a]) * 256 - at[a]) * f >> 8;
   return at;
 }
 
-/** FUN_800242F8: how a mode measures the player: 1 (mode 3), 4 (mode 0), 2 (mode 8, by height), else 0. */
+/** Crash 3 80026140: how a mode measures the player: 1 (mode 4: sideways), 2 (mode 0x80: by height), 4 (along the view), 0. */
 function measureKind(mode: number): number {
-  return mode === 3 ? 1 : mode === 0 ? 4 : mode === 8 ? 2 : 0;
+  return mode & 0x3e01 ? 4 : mode & 4 ? 1 : (mode >> 6) & 2;
 }
 
 /** FUN_800312CC: angle a turned toward b by t/256 of the shorter way. */
@@ -140,11 +143,17 @@ export interface CameraPlayerSink {
   /** g_player + 0x18 = the zone (follow mode 7, FUN_80022E74). */
   setZone(zoneEid: number): void;
   /**
-   * What the look states (FUN_800237F8) read of g_player: `free` is bit 7 of the word at +0xAC, `facing` its yaw
-   * (rot.y, +0x70), `byFacing` bit 0x4000000 of its state flags (+0x100); `held` the pad's held word (80069948): the
-   * last frame's, as the pad is read with the objects (8001C750), after the camera; in a demo the recorded one.
+   * What the look states (Crash 3 800256D4) read of g_player: `free` is bit 7 of the word at +0xAC, but not in states
+   * of class 1 and 8 (+0x100 >> 28); `facing` its yaw (rot.y, +0x70); `held` the pad's held word (80065BF4): the
+   * last frame's, as the pad is read with the objects, after the camera; in a demo the recorded one.
    */
-  look(): { free: boolean; facing: number; byFacing: boolean; held: number } | null;
+  look(): { free: boolean; facing: number; held: number } | null;
+  /** Position (+0x60, x.8) and angles (+0x6C) of the object the camera rides on (message 0xA00, 8005C640). */
+  object(at: number): { position: number[]; rotation: number[] };
+  /** Whether g[104] (800690A0) keeps a level's opening from being skipped. */
+  skipLocked?(): boolean;
+  /** Message 0xB00: camera_update and camera_setup_matrices at once, in the middle of the objects. */
+  refresh?(): void;
   /** FUN_80034238: the level's music may start (state 0 → 1). */
   musicStart?(): void;
 }
@@ -183,9 +192,8 @@ function animate(state: number[], at: number, table: readonly number[], dir = 0)
   state[at] = value < 0 ? 0 : value > 0x400 ? 0x400 : value;
   state[at + 1] = speed;
 }
-/** The three tables mode 4 animates with (8005BB0C, 8005BB1C, 8005BB2C). */
+/** The two tables mode 8 animates with (Crash 3 8005C794, 8005C7A4). */
 const ANIM_LOOK = [0x40, 0x40, 0x20, 3] as const;
-const ANIM_SPIN = [0x18, 0x18, 8, 1] as const;
 const ANIM_NEAR = [0x18, 0x18, 8, 1] as const;
 /** 8005BB48 and 8005BB58: the two look states' (FUN_800237F8). */
 const ANIM_WINDOW = [[34, 12, 3, 3], [170, 60, 13, 3]] as const;
@@ -210,7 +218,7 @@ export class GameCamera {
   zone: CamZone | null = null; // g_currentZone 800608CC
   path: CamPath | null = null; // g_cameraPath 800608D4
   progress = 0; // g_cameraProgress 800608E0
-  mode = 5; // g_cameraMode 800608F0
+  mode = 0x10; // g_cameraMode (Crash 3 80065D80)
   private last = 0; // 800608E4: (points - 1) << 8
   private pointIndex = 0; // 800608E8
   private points = 0; // 800608EC
@@ -251,9 +259,8 @@ export class GameCamera {
   }
   private readonly requests: number[][] = []; // 8005BA58, at most 8
   private gateMask = 0; // 8005B9E4
-  // the words 8005B9E8..8005BA10 messages 0x500-0x800 write (0x500 / 0x600 three words per index; their ranges
-  // overlap 0x700's 8005BA00 / 8005BA04 as in the game)
-  private readonly extra = new Array<number>(16).fill(0);
+  // the words messages 0x500 and 0x600 write: [0] pitch, [1] yaw, [2] distance to blend to, [3..5] the blend's animation
+  private readonly extra = new Array<number>(6).fill(0); // Crash 3 8005C690..8005C6A4
   private flag99b = 0; // 8005B99B
   /**
    * The two look states (8005BA28 and 8005BA40): [0] Crash going right (0) or left (1), [1] away from the camera (0)
@@ -263,8 +270,12 @@ export class GameCamera {
   private readonly looks = [0, 1].map(() => ({ on: 0, next: 0, wait: 0, blend: [0, 0, 0] }));
   private lookWay = 0; // 8005B9BC: the directions Crash's yaw gave last frame
   private lookHeld = 0; // 8005B9C0: for how many frames, up to 15
-  /** 8005B994: the follow mode, 5 normally; gates of types 3, 1 and 5 start 6, 7 and 9 (FUN_8002648C). */
-  followMode = 5;
+  /** Crash 3 8005C634: the follow mode, 0x10 normally; gates of types 3, 1 and 5 start 0x20, 0x40 and 0x100 (800281F8). */
+  followMode = 0x10;
+  /**
+   * The object modes 0x200, 0x800 and 0x1000 put the camera on (Crash 3 8005C640, message 0xA00); nothing clears it.
+   */
+  private rideOn = 0;
   /**
    * Where a follow mode goes (FUN_8002648C): the zone (8005BAD8, a neighbour of the gate's zone), the path index
    * (8005BADC), the progress it enters at (8005BAE0: its start or its end, by the link) and the gate's end of the
@@ -317,8 +328,8 @@ export class GameCamera {
    * (8002F6C8) with the saved progress and flags 0x1B.
    */
   place(zoneEid: number, pathIndex: number, progress: number, flags: number): boolean {
-    this.mode = 5;
-    this.followMode = 5;
+    this.mode = 0x10;
+    this.followMode = 0x10;
     this.prevRot[0] = 0x1001;
     this.lastYaw = 0x1001;
     this.autoDir = 0;
@@ -326,8 +337,8 @@ export class GameCamera {
     this.gateMask = 0;
     this.blend.on = false;
     this.nearCentre = 0;
-    // 8005B9F4..FC and 8005BA08..10, the two animated message words (the targets they blend to are kept)
-    for (const i of [3, 4, 5, 8, 9, 10]) this.extra[i] = 0;
+    // the animated message words (the targets they blend to are kept)
+    for (const i of [3, 4, 5]) this.extra[i] = 0;
     this.lookWay = this.lookHeld = 0;
     this.zone = null;
     this.path = null;
@@ -353,9 +364,9 @@ export class GameCamera {
     if (!this.ticked) this.vsync += 0x22; // no player, so no frame_end
     this.ticked = false;
     // the zone flags 80062AD8, which camera_setup_matrices (FUN_80020A24) set from where the camera was last frame:
-    // with 0x400 (the boss levels' openings, level 1C) the buttons 0xE0 send message 0 with 0x8000 and event 0x4300
+    // with 0x400 (Crash 3: levels below 8 only) triangle sends message 0 with 0x8000 and event 0x4300
     const flags = this.zoneFlags();
-    if (flags & 0x400 && held & 0xe0) {
+    if (flags & 0x400 && this.level < 8 && held & 0x10 && !this.player?.skipLocked?.()) {
       this.post(0, [0x8000]);
       this.player?.broadcast(0x4300);
     }
@@ -364,39 +375,46 @@ export class GameCamera {
     this.lookStates();
     this.processRequests();
     this.gameMode = flags & 0x400 ? 0 : 0x100;
-    // a follow mode runs instead of the path's mode; on the frame it ends the mode runs too, told (but for mode 6)
+    // a follow mode runs instead of the path's mode; on the frame it ends the mode runs too, told (but for mode 0x20)
     // that the camera has just been moved
     let moved = false;
-    if (this.followMode !== 5) {
-      if (this.followMode === 7) {
+    if (this.followMode !== 0x10) {
+      if (this.followMode === 0x40) {
         this.followJump(target);
         moved = true;
-      } else if (this.followMode === 6) this.followMove(target);
-      else if (this.followMode === 9) {
+      } else if (this.followMode === 0x20) this.followMove(target);
+      else if (this.followMode === 0x100) {
         this.followLinks(target);
         moved = true;
       }
-      if (this.followMode !== 5) {
+      if (this.followMode !== 0x10) {
         this.setSteerYaw();
         return;
       }
     }
     switch (this.mode) {
-      case 0:
-      case 8:
+      case 1:
+      case 0x80:
         this.follow(target, false, moved);
         break;
-      case 3:
-        this.follow(this.level === 3 ? [(target[0] * 5) >> 3, target[1], target[2]] : target, true, moved);
+      case 4:
+        this.follow(target, true, moved);
         break;
       case 2:
         this.auto(target);
         break;
-      case 4:
-        this.circle(target, moved, false);
+      case 8:
+        this.circle(target, moved);
         break;
-      case 10:
-        this.circle(target, moved, true);
+      case 0x400:
+        this.nearHub(target, moved);
+        break;
+      case 0x200:
+      case 0x800:
+        this.ride(target);
+        break;
+      case 0x1000:
+        this.grid();
         break;
       default:
         if (this.zone && this.path) this.setPath(this.zone, this.path, this.progress, 0);
@@ -405,12 +423,11 @@ export class GameCamera {
   }
 
   /**
-   * 80060914, which camera_setup_matrices (80017BC4) sets after camera_update: the path's yaw, but on mode-4 paths
-   * the one mode 4 set (FUN_80021A08); 0 in level 3.
+   * 80065DA4, which camera_setup_matrices (Crash 3 80018A54) sets after camera_update: the path's yaw, but on paths of
+   * modes 8, 0x800 and 0x1000 the one the mode set.
    */
   private setSteerYaw(): void {
-    if (this.path && modeOf(this.path) !== 4) this.steerYaw = this.pathRot[1] & 0xfff;
-    if (this.level === 3) this.steerYaw = 0;
+    if (this.path && ![8, 0x800, 0x1000].includes(modeOf(this.path))) this.steerYaw = this.pathRot[1] & 0xfff;
   }
 
   /** The world draw list of the camera's place (slst.ts): the path's SLST entry (0x103) and the point. */
@@ -424,7 +441,7 @@ export class GameCamera {
     return this.settings ? (find(this.settings, 0x185, this.progress, 0, 0)?.values[0] ?? 0) >>> 0 : 0;
   }
 
-  // ---- camera_set_path (800200A8) ----
+  // ---- camera_set_path (Crash 3 800215E8) ----
 
   private setPath(zone: CamZone, path: CamPath, progress: number, flags: number): void {
     let changed = flags & 8 ? 7 : 0;
@@ -446,8 +463,8 @@ export class GameCamera {
     const prog = progress < 0 ? 0 : Math.min(progress, last);
     if (prog !== this.progress) changed |= 4;
     for (let a = 0; a < 3; a++) this.prevRot[a] = this.rotation[a];
-    // zones with worlds (header +0 ≠ 0): walk the points between the old and the new progress, queueing their lists
-    if (zone.worlds.length !== 0 && changed && this.spawns) this.walkSpawns(path, prog >> 8, points, changed);
+    // walk the points between the old and the new progress, queueing their lists
+    if (changed && this.spawns) this.walkSpawns(path, prog >> 8, points, changed);
     if (changed) {
       this.zone = zone;
       this.path = path;
@@ -461,10 +478,10 @@ export class GameCamera {
       if (changed & 1 && !(flags & 4)) this.player?.musicStart?.();
       if (changed & 1) this.spawns?.enter(zone.eid);
       if (mode !== oldMode) {
-        // FUN_800221DC: a mode change blends the rotation over 0x155 ticks (FUN_80023154)
+        // Crash 3 80024330: a mode change, but for the first one, blends the rotation over 0x154 ticks (8002513C)
         this.autoDir = 0;
-        if (!this.flag99b) this.blend = { on: true, start: this.vsync, from: [...this.prevRot] };
-        else this.blend.on = false;
+        if (this.flag99b) this.blend.on = false;
+        else if (oldMode !== 0x10) this.startBlend();
       }
       this.selectSettings(this.settingsItem);
       this.pathPlace(path, prog);
@@ -483,18 +500,14 @@ export class GameCamera {
   }
 
   /**
-   * camera_set_path's walk (800203B0-80020570): from the old point (800608E8) to the new one, a point at a time,
-   * queueing each point's lists; a new path, or a jump longer than the way from either end, first marks everything
-   * for killing and starts again from the nearer end. Then the kills run (entity_spawn_queue_run(…, 0x13B)).
+   * camera_set_path's walk: from the old point (80065D78) to the new one, a point at a time, queueing each point's
+   * lists; a new path first marks everything for killing and starts from its nearer end. Then the kills run
+   * (entity_spawn_queue_run(…, 0x13B)).
    */
   private walkSpawns(path: CamPath, to: number, points: number, changed: number): void {
     const sink = this.spawns!;
-    let at: number, steps: number;
-    const d = Math.abs(to - this.pointIndex);
-    if (!(changed & 2) && d <= to && d <= points - (to + 1)) {
-      at = this.pointIndex;
-      steps = to - at;
-    } else {
+    let at = this.pointIndex;
+    if (changed & 2) {
       sink.killAll();
       if (to < points >> 1) {
         at = 0;
@@ -503,8 +516,8 @@ export class GameCamera {
         at = points - 1;
         this.queuePoint(path, at * 256, 1);
       }
-      steps = to - at;
     }
+    let steps = to - at;
     while (steps !== 0) {
       if (steps < 1) {
         at--;
@@ -532,6 +545,11 @@ export class GameCamera {
     if (spawn && spawn.count) sink.add(0x13c, spawn.values.map((v) => v | 0));
   }
 
+  /** camera_rot_blend_start (Crash 3 8002513C). */
+  private startBlend(): void {
+    this.blend = { on: true, start: this.vsync, from: [...this.prevRot] };
+  }
+
   /** FUN_80022224: 800608D8 = item 1 of the current path, 800608DC = its item `n` (1 or 2; 0 is the path itself). */
   private selectSettings(n: number): void {
     this.settingsItem = n;
@@ -544,7 +562,8 @@ export class GameCamera {
   /** FUN_80026A08: the path's position (zone origin + point, x.8) and angles (item 1's even points) at a progress. */
   private pathPlace(path: CamPath, progress: number): void {
     const i = progress >> 8;
-    const r = this.rot ? find(this.rot, 0x4b, 0, i * 2, 2)?.values : undefined;
+    const points = find(path.items[0], 0x4b, 0, i, 2);
+    const r = this.rot && points ? find(this.rot, 0x4b, 0, i * 2, 2)?.values : undefined;
     const at = placeOf(path, progress);
     for (let a = 0; a < 3; a++) {
       this.pathPos[a] = at[a];
@@ -557,8 +576,8 @@ export class GameCamera {
   // ---- the modes ----
 
   /**
-   * Modes 0 (FUN_8002271C), 8 (FUN_800225C0, the same code; FUN_800242F8 has it measure by height) and 3
-   * (FUN_80022314, with FUN_800224A0). Just after a follow mode moved the camera (`moved`), it goes all the way.
+   * Modes 1 (Crash 3 800247DC), 0x80 (800246A0, the same code; 80026140 has it measure by height) and 4
+   * (8002444C, with 80024590). Just after a follow mode moved the camera (`moved`), it goes all the way.
    */
   private follow(target: number[], mode3: boolean, moved = false): void {
     if (!this.zone || !this.path) return;
@@ -600,56 +619,80 @@ export class GameCamera {
   }
 
   /**
-   * Modes 4 (FUN_80021A08, the warp room) and 10 (FUN_80021F4C, level 08): the camera keeps on its path to the side of
-   * a centre (8005BB00 / 8005BB08 and 8005BB3C / 8005BB44, never written: the world's origin) the player looks
-   * toward. The yaw from the player to the centre (mode 10: from the centre, held within 0x200 of straight ahead) is
-   * the steering yaw, smoothed by half each frame; the camera moves along the path toward where that yaw sees it from
-   * the centre, 221/16 (mode 10: 221/256) of the angle between. Mode 4 also keeps the yaw while the player is near the
-   * centre, takes the turns messages 0x500-0x800 ask for, and backs away from the player as he goes out.
+   * camera_link_find_mode (Crash 3 80023B68): the first path of a mode linked to the current one's start (ends & 1) or
+   * end (ends & 2) becomes the place follow mode 0x40 goes to.
    */
-  private circle(target: number[], moved: boolean, mode10: boolean): void {
+  private findLinked(mode: number, ends: number): boolean {
+    if (!this.zone || !this.path) return false;
+    for (const end of [1, 2]) {
+      if (!(ends & end)) continue;
+      const next = this.links({ zone: this.zone, path: this.path, progress: 0, dir: end }, true).find((s) => modeOf(s.path) === mode);
+      if (next) {
+        this.followTo = { zone: next.zone.eid, path: next.path.index, progress: next.progress, side: next.dir };
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Mode 0x400 (Crash 3 80023A94, the warp room's arms): mode 1, until the player is near the centre and mode 8 takes over. */
+  private nearHub(target: number[], moved: boolean): void {
+    if (isqrt((Math.imul(-target[2] >> 8, -target[2] >> 8) + Math.imul(-target[0] >> 8, -target[0] >> 8)) >>> 0) << 8 < 0x12c001 && this.findLinked(8, 3)) {
+      this.flag99b = 1;
+      this.followJump(target);
+      this.startBlend();
+      this.circle(target, true);
+    } else this.follow(target, false, moved);
+  }
+
+  /**
+   * Mode 8 (Crash 3 800233DC, the warp room): the camera keeps on its path to the side of the world's origin the player
+   * looks toward. The yaw from the player to the origin is the steering yaw, smoothed by half each frame; the camera
+   * moves along the path toward where that yaw sees it from the origin, 18/256 of a point per unit of angle. It keeps the
+   * yaw while the player is near the centre, blends toward what messages 0x500 and 0x600 ask for, and backs away from
+   * the player as he goes out. Far out and in line with one of the six arms it blends into the arm's path (mode 0x400) and
+   * then changes to it.
+   */
+  private circle(target: number[], moved: boolean): void {
     if (!this.zone || !this.path) return;
     if (moved) this.lastYaw = 0x1001;
-    let yaw: number;
-    if (!mode10) {
-      animate(this.extra, 3, ANIM_LOOK); // 8005B9F4
-      animate(this.extra, 8, ANIM_SPIN); // 8005BA08
-      animate(this.nearBlend, 0, ANIM_NEAR); // 8005B99C
-      const dx = -target[0], dz = -target[2];
-      yaw = this.trig.atan2(dx, dz) & 0xfff;
-      const d = isqrt((Math.imul(dz >> 8, dz >> 8) + Math.imul(dx >> 8, dx >> 8)) >>> 0) << 8;
-      if (!this.nearCentre) {
-        if (d < 82000) {
-          this.nearCentre = 1;
-          this.nearYaw = yaw;
-        }
-      } else if (0x209e0 < d) {
-        this.nearCentre = 0;
-        this.nearBlend.splice(0, 3, 0x400, 0, -1);
-      }
-      if (!this.nearCentre) {
-        if (this.nearBlend[0] !== 0) yaw = this.nearYaw = lerpAngle(yaw, this.nearYaw, this.nearBlend[0] >> 2);
-      } else yaw = this.nearYaw;
-      if (this.extra[8] !== 0) yaw = (yaw - (Math.imul(this.extra[7], this.extra[8]) >> 10)) & 0xfff;
-      if (this.extra[3] !== 0) yaw = lerpAngle(yaw, this.extra[1], this.extra[3] >> 2);
-    } else {
-      yaw = (this.trig.atan2(-target[0], -target[2]) + 0x800) & 0xfff;
-      if (yaw < 0x801) {
-        if (0x200 < yaw) yaw = 0x200;
-      } else if (yaw < 0xe00) yaw = 0xe00;
+    animate(this.extra, 3, ANIM_LOOK);
+    animate(this.nearBlend, 0, ANIM_NEAR);
+    const dx = -target[0], dz = -target[2];
+    const toCentre = this.trig.atan2(dx, dz) & 0xfff;
+    const d = isqrt((Math.imul(dz >> 8, dz >> 8) + Math.imul(dx >> 8, dx >> 8)) >>> 0) << 8;
+    const inArm = 0xe2 < ((toCentre % 0x2aa) - 0xe4) >>> 0;
+    if (0x138800 < d && inArm && this.findLinked(0x400, this.last >> 1 <= this.progress ? 2 : 1)) {
+      this.flag99b = 1;
+      this.followJump(target);
+      this.startBlend();
+      this.nearHub(target, true);
+      return;
     }
+    if (!this.nearCentre) {
+      if (d < 82000) {
+        this.nearCentre = 1;
+        this.nearYaw = toCentre;
+      }
+    } else if (0x209e0 < d) {
+      this.nearCentre = 0;
+      this.nearBlend.splice(0, 3, 0x400, 0, -1);
+    }
+    let yaw = toCentre;
+    if (this.nearCentre) yaw = this.nearYaw;
+    else if (this.nearBlend[0] !== 0) yaw = this.nearYaw = lerpAngle(yaw, this.nearYaw, this.nearBlend[0] >> 2);
+    if (this.extra[3] !== 0) yaw = lerpAngle(yaw, this.extra[1], this.extra[3] >> 2);
     this.steerYaw = yaw;
     if (this.lastYaw !== 0x1001) yaw = lerpAngle(this.lastYaw, yaw, 0x80);
     this.lastYaw = yaw;
-    let d = yaw - (this.trig.atan2(this.pathPos[0], this.pathPos[2]) & 0xfff);
-    if (0x800 < d) d -= 0x1000;
-    if (d < -0x800) d += 0x1000;
-    this.autoDir = -2 <= d && d <= 2 ? 0 : d < 0 ? 1 : 2;
+    let turn = yaw - (this.trig.atan2(this.pathPos[0], this.pathPos[2]) & 0xfff);
+    if (0x800 < turn) turn -= 0x1000;
+    if (turn < -0x800) turn += 0x1000;
+    this.autoDir = -2 <= turn && turn <= 2 ? 0 : turn < 0 ? 1 : 2;
     let zone = this.zone, path = this.path, progress = this.progress;
     if (this.autoDir !== 0) {
-      const by = (Math.abs(d) * 3536) >> (mode10 ? 12 : 8);
       const here: Spot = { zone, path, progress, dir: this.autoDir };
-      const r = this.advance(here, by);
+      const r = this.advance(here, (Math.abs(turn) * 9 * 0x200) >> 8);
       progress = r.progress;
       const next = r.over ? this.links(here)[0] : undefined;
       if (next) {
@@ -660,29 +703,131 @@ export class GameCamera {
       }
     }
     this.setPath(zone, path, progress, 0);
-    if (mode10) {
-      this.turn(target);
-      return;
+    if (this.extra[3] !== 0) this.position[1] -= (this.extra[3] * 0x194b0) >> 10;
+    // Crash 3 80023DBC: the place on the arm's path with the player at its window's near edge
+    let share = 0;
+    let arm = [0, 0, 0], armRot = [0, 0, 0];
+    if (0xc7fff < d && inArm && this.findLinked(0x400, this.last >> 1 <= this.progress ? 2 : 1)) {
+      const z = this.zones.get(this.followTo.zone)!;
+      const spot: Spot = { zone: z, path: z.paths[this.followTo.path], progress: this.followTo.progress, dir: this.followTo.side };
+      const w = this.where(spot, target);
+      const r = this.search(spot, target, w.lo, this.trig.cos(w.angle), this.trig.sin(w.angle), 4, false);
+      if (r.r === 0) {
+        arm = placeOf(spot.path, r.progress);
+        armRot = this.anglesOf(spot.path, r.progress);
+        share = Math.trunc((Math.min(d - 0xc8000, 0x64000) << 8) / 0x64000);
+      }
     }
-    if (this.extra[8] !== 0) this.position[1] -= (this.extra[8] * 0x25800) >> 10;
-    this.turn(target);
-    let back = isqrt((Math.imul(target[0] >> 8, target[0] >> 8) + Math.imul(target[2] >> 8, target[2] >> 8)) >>> 0) << 8;
-    if (0xeb1b8 < back) back = 0xeb1b8;
-    back -= 0x416e0;
-    if (back < 0) back = 0;
+    if (share === 0) this.turn(target);
+    else {
+      const [x, y] = this.pathRot;
+      this.pathRot[0] = lerpAngle(x, armRot[0], share);
+      this.pathRot[1] = lerpAngle(y, armRot[1], share);
+      this.turn(target);
+      this.pathRot[0] = x;
+      this.pathRot[1] = y;
+    }
+    let back = Math.max(0, Math.min(d, 0xeb1b8) - 0x416e0);
     if (this.extra[3] !== 0 && this.extra[2] >= 0) back += Math.imul(this.extra[2] - back, this.extra[3]) >> 10;
-    // FUN_8002FF54(out, -back, pitch, yaw): a step along the view, added to the position
+    // Crash 3 80030A34(out, -back, pitch, yaw): a step along the view, added to the position
     const len = -back >> 8;
     const t = Math.imul(len, this.trig.cos(this.rotation[0])) >> 12;
     this.position[0] += Math.imul(t, this.trig.sin(this.rotation[1])) >> 4;
     this.position[1] += Math.imul(len, this.trig.sin(this.rotation[0])) >> 4;
     this.position[2] += Math.imul(t, this.trig.cos(this.rotation[1])) >> 4;
+    if (share !== 0) for (let a = 0; a < 3; a++) this.position[a] += Math.imul(arm[a] - this.position[a], share) >> 8;
   }
 
-  // ---- the follow modes (8005B994) ----
+  /** The object's place and angles, the camera looking the way the object's back is (modes 0x200, 0x800, 0x1000). */
+  private sitOn(o: { position: number[]; rotation: number[] }): void {
+    for (let a = 0; a < 3; a++) this.position[a] = o.position[a];
+    this.rotation[0] = o.rotation[0] & 0xfff;
+    this.rotation[1] = (o.rotation[1] + 0x800) & 0xfff;
+    this.rotation[2] = o.rotation[2] & 0xfff;
+  }
 
   /**
-   * Follow mode 7 (FUN_80022E74, gates of type 1): the camera stays on its path until message 0x400 (or a gate of
+   * Modes 0x200 (Crash 3 80023EBC) and 0x800 (80024124): the camera is on an object (message 0xA00); the path only
+   * follows along, for what is drawn and spawned. 0x200 keeps the player 0xE1000-0xE5E20 from the path's place along its
+   * yaw; 0x800 the object, 0x5DC000 further back, 0x7D000-0x83400 along z.
+   */
+  private ride(target: number[]): void {
+    if (!this.zone || !this.path) return;
+    const o = this.rideOn && this.player ? this.player.object(this.rideOn) : null;
+    if (!o) {
+      this.setPath(this.zone, this.path, this.progress, 0);
+      return;
+    }
+    const byPlayer = this.mode === 0x200;
+    const [lo, hi] = byPlayer ? [0xe1000, 0xe5e20] : [0x7d000, 0x83400];
+    const at = byPlayer ? target : [o.position[0], o.position[1], (o.position[2] + 0x5dc000) | 0];
+    const place = placeOf(this.path, this.progress);
+    let angle = 0, m: number;
+    if (byPlayer) {
+      angle = -this.anglesOf(this.path, this.progress)[1];
+      m = (((at[0] - place[0]) >> 8) * this.trig.sin(angle) >> 4) - (((at[2] - place[2]) >> 8) * this.trig.cos(angle) >> 4);
+    } else m = place[2] - at[2];
+    const spots: Spot[] = [{ zone: this.zone, path: this.path, progress: this.progress, dir: 0 }];
+    let to: Spot = spots[0];
+    if (hi < m) to = this.ease(spots, this.chase(spots, at, hi, false, angle), 0x100);
+    else if (m < lo) to = this.ease(spots, this.chase(spots, at, lo, true, angle), 0x100);
+    this.setPath(to.zone, to.path, to.progress, 0);
+    this.sitOn(o);
+    if (!byPlayer) this.steerYaw = this.rotation[1];
+  }
+
+  /**
+   * Mode 0x1000 (Crash 3 80022EB4): the camera is on an object over a grid of paths without points. Property 0x309: cell
+   * size x and z, cells in x and z, this path's block in x and row in z, the grid's origin x and z; a path holds a row
+   * of as many cells as property 0x27F has values. At most one block and row further each frame.
+   */
+  private grid(): void {
+    if (!this.zone || !this.path) return;
+    const o = this.rideOn && this.player ? this.player.object(this.rideOn) : null;
+    const g = find(this.path.items[0], 0x309, 0, 0, 2)?.values;
+    if (!o || !g) {
+      this.setPath(this.zone, this.path, this.progress, 0);
+      return;
+    }
+    const cell = (v: number, size: number, n: number) => Math.min(Math.max(Math.trunc(v / size), 0), n - 1);
+    const z = cell((o.position[2] >> 8) - g[7], g[1], g[3]);
+    const x = cell((o.position[0] >> 8) - g[6], g[0], g[2]);
+    const block = Math.trunc(x / this.path.points);
+    let zone = this.zone, path = this.path;
+    if (z !== g[5] || block !== g[4]) {
+      const next = this.gridNeighbour(g[4] + Math.sign(block - g[4]), g[5] + Math.sign(z - g[5]));
+      if (next) [zone, path] = [next.zone, next.path];
+    }
+    this.setPath(zone, path, (x % this.path.points) << 8, 0);
+    this.sitOn(o);
+    this.steerYaw = this.rotation[1];
+  }
+
+  /** camera_grid_find_path (Crash 3 80023170): the linked path with that block and row. */
+  private gridNeighbour(block: number, row: number): Spot | undefined {
+    for (const dir of [1, 2]) {
+      for (const s of this.links({ zone: this.zone!, path: this.path!, progress: 0, dir }, true)) {
+        const g = find(s.path.items[0], 0x309, 0, 0, 2)?.values;
+        if (g && g[5] === row && g[4] === block) return s;
+      }
+    }
+    return undefined;
+  }
+
+  /** The angles of a path of any zone at a progress (camera_path_place's second half, for a path not the camera's). */
+  private anglesOf(path: CamPath, progress: number): number[] {
+    if (path === this.path && progress === this.progress) return [...this.pathRot];
+    const i = progress >> 8, f = progress & 0xff;
+    const rot = path === this.path ? this.rot : (path.zone.paths[get(path.items[0], 0x173, 0, 0, 2, 0)] ?? path).items[1];
+    const r = rot && find(rot, 0x4b, 0, i * 2, 2)?.values;
+    if (!r) return [0, 0, 0];
+    return [0, 1, 2].map((a) => (f && i + 1 < path.points ? lerpAngle(r[a], r[6 + a], f) : r[a]));
+  }
+
+  // ---- the follow modes (Crash 3 8005C634) ----
+
+  /**
+   * Follow mode 0x40 (Crash 3 80024E80, gates of type 1): the camera stays on its path until message 0x400 (or a gate of
    * type 6) sets 8005B99B; then it is put on the gate's path at once, and the player's zone (obj+0x18) becomes the
    * camera's.
    */
@@ -695,12 +840,13 @@ export class GameCamera {
     const zone = this.zones.get(this.followTo.zone);
     const path = zone?.paths[this.followTo.path];
     if (zone && path) this.setPath(zone, path, this.followTo.progress, 0);
-    this.followMode = 5;
+    this.followMode = 0x10;
+    this.autoDir = 0;
     if (this.zone) this.player?.setZone(this.zone.eid);
   }
 
   /**
-   * Follow mode 6 (FUN_80022A5C, gates of type 3): the camera goes through the gate's end of its path onto the gate's
+   * Follow mode 0x20 (Crash 3 80024AD4, gates of type 3): the camera goes through the gate's end of its path onto the gate's
    * path, toward where that path keeps the player in its window, and the mode ends once it is there. A gate whose
    * first byte is set instead moves it in 16 frames (8005BA14 / 8005BA18): each frame a 1/n of the way along the
    * paths, and the position drawn from where it started toward the goal's place. The gate's path's events go to the
@@ -710,7 +856,7 @@ export class GameCamera {
     const zone = this.zones.get(this.followTo.zone);
     const path = zone?.paths[this.followTo.path];
     if (!this.zone || !this.path || !zone || !path) {
-      this.followMode = 5;
+      this.followMode = 0x10;
       return;
     }
     const on = this.path === path;
@@ -738,25 +884,25 @@ export class GameCamera {
       this.turn(target);
       if (--this.moveLeft !== 0) return;
     }
-    this.followMode = 5;
+    this.followMode = 0x10;
     this.pathEvents(this.path!, this.followTo.progress);
   }
 
   /**
-   * Follow mode 9 (FUN_80022F58, gates of type 5, the boss levels): in one frame the camera follows the paths linked
+   * Follow mode 0x100 (Crash 3 80024F54, gates of type 5, the boss levels): in one frame the camera follows the paths linked
    * at the gate's end, one after another while there is exactly one, and stops at the end of the last.
    */
   private followLinks(target: number[]): void {
     // the game loops for as long as it takes; linked paths that came back round would hang it
-    for (let guard = 0; this.followMode !== 5 && this.zone && this.path; guard++) {
+    for (let guard = 0; this.followMode !== 0x10 && this.zone && this.path; guard++) {
       const here: Spot = { zone: this.zone, path: this.path, progress: this.progress, dir: this.autoDir };
-      const next = this.links(here);
+      const next = this.links(here, true);
       if (next.length === 1 && guard < 64) {
+        if (modeOf(next[0].path) !== this.mode) this.followMode = 0x10;
         this.setPath(next[0].zone, next[0].path, next[0].progress, 0);
-        if (modeOf(next[0].path) !== this.mode) this.followMode = 5;
       } else {
         this.setPath(this.zone, this.path, (this.path.points - 1) * 256, 0);
-        this.followMode = 5;
+        this.followMode = 0x10;
       }
       this.turn(target);
     }
@@ -809,7 +955,7 @@ export class GameCamera {
    * FUN_800237F8: which way Crash goes, seen from the camera, picks between the two distance windows of property 0x142
    * and the two pitches of 0x16E. The directions are bits: 1 away, 2 right, 4 toward the camera, 8 left. They come
    * from Crash's yaw against the steering yaw once it has given the same ones for 16 frames, and from the pad's held
-   * directions (or, with `byFacing`, cross for 1 and circle for 4) at once. A state's blend then glides over.
+   * directions at once. A state's blend then glides over.
    */
   private lookStates(): void {
     const p = this.player?.look();
@@ -827,8 +973,7 @@ export class GameCamera {
         way = 0;
       } else if (++this.lookHeld < 16) way = 0;
       else this.lookHeld = 15;
-      if (p.byFacing) way |= held & 0x40 ? 1 : held & 0x20 ? 4 : 0;
-      else way |= (held & 0x1000 ? 1 : held & 0x4000 ? 4 : 0) | (held & 0x2000 ? 2 : held & 0x8000 ? 8 : 0);
+      way |= (held & 0x1000 ? 1 : held & 0x4000 ? 4 : 0) | (held & 0x2000 ? 2 : held & 0x8000 ? 8 : 0);
     }
     this.looks.forEach((s, i) => {
       const [first, second] = i === 0 ? [2, 8] : [1, 4];
@@ -860,11 +1005,11 @@ export class GameCamera {
       settings = p.items[this.settingsItem] ?? p.items[0];
       rot = p.items[1];
     }
-    const look = this.looks[mode === 0 ? 1 : 0].blend[0];
+    const look = this.looks[mode & 0x2401 ? 1 : 0].blend[0];
     let v = settings ? find(settings, 0x142, s.progress, 0, 3)?.values : undefined;
     if (!v && rot) v = find(rot, 0x142, s.progress, 0, 3)?.values;
     if (!v) return [0, 0];
-    if (mode === 0 || mode === 3 || mode === 4 || mode === 10) {
+    if (mode & 0x240d) {
       let lo = v[0] * 256, hi = v[1] * 256;
       if (look !== 0) {
         const lo2 = v[2] * 256, hi2 = v[3] * 256;
@@ -893,7 +1038,6 @@ export class GameCamera {
         yaw = find(owner.items[1], 0x4b, 0, (s.progress >> 8) * 2, 2)?.values[1] ?? 0;
       }
     }
-    if (this.level === 3) yaw = 0;
     let m: number;
     let angle = 0;
     if (kind === 2) m = -d[1];
@@ -1059,14 +1203,14 @@ export class GameCamera {
   /**
    * FUN_800267C4: the paths linked to the end of a spot's path it is heading for (dir 1: the start, else the end),
    * from property 0x109 (4 bytes each: 1 = enter at the start (else the end), path index, neighbour index), open
-   * ones only (80060900 / 80060904 bits).
+   * ones only (80060900 / 80060904 bits), or `all`.
    */
-  private links(s: Spot): Spot[] {
+  private links(s: Spot, all = false): Spot[] {
     const it = s.path.items[0];
     const atStart = s.dir === 1;
     const r = find(it, 0x109, atStart ? 0 : (pointCount(s.path) - 1) * 256, 0, 1);
     if (!r) return [];
-    const mask = atStart ? this.linkStart : this.linkEnd;
+    const mask = all ? 0xffff : atStart ? this.linkStart : this.linkEnd;
     const out: Spot[] = [];
     for (let i = 0; i < r.count; i++) {
       if (!(mask & (1 << i))) continue;
@@ -1146,15 +1290,13 @@ export class GameCamera {
     let r = w
       ? [0, 1, 2].map((a) => lerpAngle(toward[a], this.pathRot[a], w[a]))
       : [0, 1, 2].map((a) => halfAngle(toward[a], this.pathRot[a]));
-    // the words messages 0x500-0x700 set and mode 4 animates: 8005B9F4 turns the pitch toward 8005B9E8, 8005BA08 tilts
-    // it down and (below) turns the yaw by 8005BA00
+    // the words messages 0x500 and 0x600 set and mode 8 animates turn the pitch
     if (this.extra[3] !== 0) r[0] = lerpAngle(r[0], this.extra[0], this.extra[3] >> 2);
-    if (this.extra[8] !== 0) r[0] += (this.extra[8] * 0xe6) >> 10;
     r[0] = (r[0] + this.pitchOffset()) & 0xfff;
     if (this.blend.on) {
       const into = (this.vsync - this.blend.start) >>> 0;
-      if (into < 0x155) {
-        const t = Math.trunc((into * 256) / 0x155);
+      if (into < 0x154) {
+        const t = Math.trunc((into * 256) / 0x154);
         r = r.map((v2, a) => lerpAngle(this.blend.from[a], v2, t));
       } else this.blend.on = false;
     }
@@ -1165,12 +1307,10 @@ export class GameCamera {
       d = Math.max(-lim[3], Math.min(lim[2], d));
       r[0] = ((this.pathRot[0] & 0xfff) + d) & 0xfff;
       let e = fold((r[1] & 0xfff) - (this.pathRot[1] & 0xfff));
-      const [hi, lo] = this.level === 2 || this.level === 5 ? [0, 0] : [lim[0], -lim[1]];
-      e = Math.max(lo, Math.min(hi, e));
+      e = Math.max(-lim[1], Math.min(lim[0], e));
       r[1] = ((this.pathRot[1] & 0xfff) + e) & 0xfff;
       r[2] &= 0xfff;
     }
-    if (this.extra[8] !== 0) r[1] = (r[1] + (Math.imul(this.extra[6], this.extra[8]) >> 10)) & 0xfff;
     for (let a = 0; a < 3; a++) this.rotation[a] = r[a];
   }
 
@@ -1209,13 +1349,17 @@ export class GameCamera {
 
   /** FUN_80025FDC: queue a camera message (at most 8 a frame); GOOL sends them with opcode 0x48. */
   post(kind: number, args: number[]): void {
+    if (kind === 0xb00) {
+      if (this.gameMode < 0x101) this.player?.refresh?.();
+      return;
+    }
     if (this.requests.length < 8) this.requests.push([kind, ...args]);
   }
 
   /**
-   * FUN_8002609C / FUN_800260F4: run the queued messages. 0x500-0x800 set the camera's state words (8005B9E8..
-   * 8005BA10) that camera_turn and mode 4 read: 0x500 the look target, 0x600 starts (or ends) the blend toward it,
-   * 0x700 a turn and starts it, 0x800 ends the turn.
+   * FUN_8002609C / FUN_800260F4: run the queued messages. 0x500 and 0x600 set the camera's state words
+   * (Crash 3 8005C690..A4) that camera_turn and mode 8 read: 0x500 the look target, 0x600 starts (or ends) the blend
+   * toward it; 0xA00 names the object the camera rides on.
    */
   private processRequests(): void {
     for (const [kind, arg, arg2, arg3] of this.requests) {
@@ -1231,15 +1375,7 @@ export class GameCamera {
           this.extra[arg * 3 + 2] = arg3;
           this.extra[arg * 3 + 4] = 0;
         }
-      } else if (kind === 0x700) {
-        this.extra[6] = arg; // 8005BA00
-        this.extra[7] = arg2;
-        this.extra[9] = 0;
-        this.extra[10] = 1; // 8005BA10
-      } else if (kind === 0x800) {
-        this.extra[9] = 0;
-        this.extra[10] = -1;
-      }
+      } else if (kind === 0xa00) this.rideOn = arg;
       if (kind === 0) this.gates(arg >> 8);
       else if (kind === 0x100) {
         if (this.settingsItem !== arg >> 8) {
@@ -1256,7 +1392,7 @@ export class GameCamera {
   /**
    * FUN_80026334: the current path's gates (property 0x1A8 at its end, then at its start) whose bits match fire
    * (FUN_8002648C). Gate records: +1 argument, +2 type, +3 record length, +4 bits. Types: 2 opens links (80060900 or
-   * 80060904 = argument), 4 switches the settings item, 6 sets 8005B99B; 1, 3, 5 start the follow modes 7, 6, 9
+   * 80060904 = argument), 4 switches the settings item, 6 sets 8005B99B; 1, 3, 5 start the follow modes 0x40, 0x20, 0x100
    * toward the path the gate's argument picks from the links at that end (types 1 and 3; type 1 sends that path's
    * events at once) or along the links (type 5).
    */
@@ -1278,17 +1414,17 @@ export class GameCamera {
           } else if (type === 4) {
             if (this.settingsItem !== dv.getInt8(o + 1)) {
               this.selectSettings(dv.getInt8(o + 1));
-              this.blend = { on: true, start: this.vsync, from: [...this.prevRot] };
+              this.startBlend();
             }
           } else if (type === 6) this.flag99b = 1;
           else if (type === 1 || type === 3) {
-            const mode = type === 1 ? 7 : 6;
+            const mode = type === 1 ? 0x40 : 0x20;
             if (this.followMode !== mode) {
               this.followMode = mode;
               this.followStart(dv.getInt8(o + 1), end, type, dv.getInt8(o) !== 0);
             }
-          } else if (type === 5 && this.followMode !== 9) {
-            this.followMode = 9;
+          } else if (type === 5 && this.followMode !== 0x100) {
+            this.followMode = 0x100;
             this.autoDir = end;
           }
         }
@@ -1329,59 +1465,54 @@ export class GameCamera {
    * Returns the colour above the split, the colour below and the split line (0-216, screen lines from the top).
    */
   /**
-   * FUN_80020A24 (called by camera_setup_matrices 80017BC4 every frame): the zone render flags 80062AD8 are property
-   * 0x185 of the settings item (800608DC) at the progress (0 when absent), and they pick the world renderer: the
-   * last of 0x800004, 0x200, 0x100, 0x8000, 8, 0x20, 0x200000, 0x40 that is set wins (g_updateMask 0x1000000 after
-   * them). `water` is property 0x1B8 [timer shift, size shift] (80062A48 / 80062A4C, for flag 8) and `cue` property
-   * 0x1DE [far colour, depth shift, start depth] (80062AB4..BC, for 0x20, and for 0x200000 while g[149] is 0); both
-   * keep the last values found, as the game's globals do.
+   * world_render_mode_from_zone (Crash 3 80021E94, called by camera_setup_matrices every frame): the zone render flags
+   * 80067A28 are property 0x185 of the settings item (80065D6C) at the progress (0 when absent), and they pick the world
+   * renderer: the last of 0x800004 (dark), 8 (water), 0x8000000 (moving light) and 0x40 that is set wins. `water` is
+   * property 0x1B8 [timer shift, size shift] (800676F0 / F4, for flags 8 and 0x8000000); it keeps the last values found,
+   * as the game's globals do.
    */
-  renderSettings(g149 = 0): { flags: number; renderer: number; water: [number, number]; cue: [number, number, number] } {
+  renderSettings(): { flags: number; renderer: number; water: [number, number]; lodStep: number } {
     const at = this.progress;
     const flags = this.settings ? (find(this.settings, 0x185, at, 0, 0)?.values[0] ?? 0) >>> 0 : 0;
     let renderer = 0;
-    for (const bit of [0x800004, 0x200, 0x100, 0x8000, 8, 0x20, 0x200000, 0x40]) if (flags & bit) renderer = bit;
+    for (const bit of [0x800004, 8, 0x8000000, 0x40]) if (flags & bit) renderer = bit;
     const read = (id: number, n: number) => {
       const v = this.settings ? find(this.settings, id, at, 0, 0)?.values : undefined;
       return v && v.length >= n ? v : null;
     };
-    if (flags & 8) this.waterArgs = (read(0x1b8, 2)?.slice(0, 2) as [number, number]) ?? this.waterArgs;
-    if (flags & 0x20 || (flags & 0x200000 && g149 === 0)) this.cueArgs = (read(0x1de, 3)?.slice(0, 3) as [number, number, number]) ?? this.cueArgs;
-    return { flags, renderer, water: this.waterArgs, cue: this.cueArgs };
+    if (flags & 0x8000008) this.waterArgs = (read(0x1b8, 2)?.slice(0, 2) as [number, number]) ?? this.waterArgs;
+    return { flags, renderer, water: this.waterArgs, lodStep: (read(0x307, 1)?.[0] ?? 6) & 31 };
   }
   private waterArgs: [number, number] = [0, 0];
-  private cueArgs: [number, number, number] = [0, 0, 0];
 
   /**
-   * The objects' side of FUN_80020A24, written to the runtime's memory before the objects run (camera_setup_matrices
-   * comes before gool_update_all in main_loop): the zone flags (80062AD8, also 8006CD4C); the default object render
-   * mode 80062ACC = 1, 6 under flag 1 with property 0x186, 10 under 0x800004; property 0x186's values (80062A3C =
-   * p0 << 4, A40 = p2, A44 = p1, AD0 = p3, AD4 = p4, 8006CD48 = p0; without it 8006CD48 = 0x80000000 and AD0 = AD4 =
-   * 0, the others kept); under flag 0x1000 property 0x297 (AD0 = p1, AD4 = p2, 8006CCE4 = p0, the ice height).
-   * The draw kinds of objects that name none are 3 for models (80062AE4) and 4 for sprites (80062AE0), but 8 and 12,
-   * which fade them by depth as the world is, under flag 0x20 and under 0x200000 while g[149] is 0 (80021528-8002153C,
-   * 80021678-8002168C), with property 0x1DE's values in 80062AB4..ABC.
-   * Returns [address, value] pairs.
+   * The objects' side of 80021E94, written to the runtime's memory before the objects run (camera_setup_matrices comes
+   * before gool_update_all in main_loop): the zone flags (80067A28, also 800690D4); the default object render mode
+   * 80067A1C = 6, 10 under flag 1 with property 0x186, 8 under 0x800004 and 0x8000000 (sprites then 5, 80067A2C);
+   * property 0x186 under flags 1 and 0x1000 (800676E4 = p0 << 4, 8006906C = 800690D0 = p0, but with flag 0x40000000 the
+   * height stays the scripts' own, 800690D0; 800676E8 = p2, EC = p1, 80067A20 = p3, A24 = p4; without it 800690D0 =
+   * 0x80000000 and A20 = A24 = 0, the others kept); property 0x1B8 and the colour of the moving light (80067A10).
+   * The draw kinds of objects that name none are 3 for models (80067A34) and 4 for sprites (80067A30).
+   * Returns [address, value] pairs; `height` reads 800690D0.
    */
-  objectSettings(g149 = 0): [number, number][] {
+  objectSettings(height: () => number = () => 0): [number, number][] {
     const at = this.progress;
     const read = (id: number) => (this.settings ? find(this.settings, id, at, 0, 0)?.values ?? null : null);
     const flags = (read(0x185)?.[0] ?? 0) | 0;
-    const out: [number, number][] = [[0x80067a28 | 0, flags], [0x800690d4 | 0, flags]];
-    let mode = 1;
-    const p = flags & 1 ? read(0x186) : null;
+    const out: [number, number][] = [[0x80067a28 | 0, flags], [0x800690d4 | 0, flags], [0x80067a34 | 0, 3], [0x80067a30 | 0, 4]];
+    let mode = 6, sprites = 4;
+    const p = flags & 0x1001 ? read(0x186) : null;
     if (p && p.length >= 5) {
-      mode = 6;
-      out.push([0x800676e4 | 0, p[0] << 4], [0x800676e8 | 0, p[2] | 0], [0x800676ec | 0, p[1] | 0]);
-      out.push([0x80067a20 | 0, p[3] | 0], [0x80067a24 | 0, p[4] | 0], [0x800690d0 | 0, p[0] | 0]);
+      if (flags & 1) mode = 10;
+      out.push([0x800676e8 | 0, p[2] | 0], [0x800676ec | 0, p[1] | 0], [0x80067a20 | 0, p[3] | 0], [0x80067a24 | 0, p[4] | 0]);
+      out.push([0x80069208 | 0, p[3] | 0], [0x8006920c | 0, p[4] | 0]);
+      if (!(flags & 0x40000000)) out.push([0x800676e4 | 0, p[0] << 4], [0x8006906c | 0, p[0] | 0], [0x800690d0 | 0, p[0] | 0]);
+      else out.push([0x800676e4 | 0, height() << 4]);
     } else out.push([0x800690d0 | 0, 0x80000000 | 0], [0x80067a20 | 0, 0], [0x80067a24 | 0, 0]);
-    const ice = flags & 0x1000 ? read(0x297) : null;
-    if (ice && ice.length >= 3) out.push([0x80067a20 | 0, ice[1] | 0], [0x80067a24 | 0, ice[2] | 0], [0x8006906c | 0, ice[0] | 0]);
-    if (flags & 0x800004) mode = 10;
-    out.push([0x80067a1c | 0, mode]);
-    const fades = (flags & 0x20) !== 0 || ((flags & 0x200000) !== 0 && g149 === 0);
-    out.push([0x80067a34 | 0, fades ? 8 : 3], [0x80067a30 | 0, fades ? 12 : 4]);
-    if (fades) this.renderSettings(g149).cue.forEach((v, i) => out.push([(crash2(0x80062ab4) + 4 * i) | 0, v | 0]));
+    if (flags & 0x8000008) this.renderSettings().water.forEach((v, i) => out.push([(0x800676f0 + 4 * i) | 0, v | 0]));
+    if (flags & 0x8800004) (mode = 8), (sprites = 5);
+    if (flags & 0x8000000) out.push([0x80067a10 | 0, 0x282c300]);
+    out.push([0x80067a1c | 0, mode], [0x80067a2c | 0, sprites]);
     return out;
   }
 

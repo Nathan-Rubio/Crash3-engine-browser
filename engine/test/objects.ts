@@ -1,5 +1,6 @@
 // Object models (src/objmodel.ts, src/objmesh.ts) on every level:  node test/objects.ts <extracted folder> [level ids...]
-// 1. Every animation frame on the disc (SVTX items) decodes with its model (TGEO): the polygon commands read exactly
+// 1. Every animation frame on the disc (SVTX items) decodes with its model (TGEO; in Crash 3 the scripts' animation
+//    records pair the two, +0xC model and +0x10 frames; frames no record names are counted): the polygon commands read exactly
 //    the vertices the frame holds (the bit-width table has one word per vertex read; compressed frames end with one
 //    padding word, uncompressed ones with up to 3 bytes), every colour and texture reference is in its table, and no
 //    texture animation word is a level-of-detail one or chains to another (the model emitters have neither).
@@ -7,11 +8,11 @@
 //    right, cross every 40 frames); every object the runtime queues for drawing (runtime.drawn) gives a frame, model
 //    and matrix (objmesh.ts objectDraws), its mesh builds with every texture page in the level, and its matrix is
 //    finite and not all zero. The player object must be drawn whenever it has an animation (in the menu and title
-//    levels it is a WinOC / TitOC object with none). Every draw in render mode 19 has its cut height, every one in
-//    mode 12 its mirror height, every emitter kind 4 / 5 draw its light rows (a draw kind whose transform loads them);
-//    lit meshes build too. Mode 6 draws (objects in water) are counted by how their water level was taken (model or
+//    levels it is a WinOC / TitOC object with none). Every draw in render modes 18 and 22 has its cut height, every one in
+//    modes 14 and 30 its mirror height, every emitter kind 3 / 4 draw its light rows (a draw kind whose transform loads them);
+//    lit meshes build too. Mode 10 draws (objects in water) are counted by how their water level was taken (model or
 //    world height, or none when the object is wholly above it). Counts the render modes (obj+0x121) and emitter
-//    kinds (obj+0x122) not ported yet (kind 1), and the matrix builders that are not.
+//    kinds (obj+0x122) not ported yet, and the matrix builders that are not.
 // 3. Sprites and text (animation kinds 2, 5, 4; src/sprites.ts) are counted apart: each gives quads whose mesh builds
 //    with its TPAG in the level, corners finite, and a matrix that is not all zero; what sprites.ts leaves undrawn is
 //    counted.
@@ -19,7 +20,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { entryName, loadNsf } from "../src/nsf.ts";
 import { decodeModelFrame, modelHeader } from "../src/objmodel.ts";
-import { ADDITIVE_KIND, buildModelMesh, cutTriangles, objectDraws } from "../src/objmesh.ts";
+import { buildModelMesh, cutTriangles, forcedBlend, objectDraws } from "../src/objmesh.ts";
 import { flatMesh } from "../src/sprites.ts";
 import { Player, PAD } from "../src/player.ts";
 import { levelId, spawns } from "../src/nsd.ts";
@@ -55,7 +56,7 @@ const cuts = new Map<number, number>();
 const water = new Map<string, number>();
 const dark: number[] = [];
 const missing = new Map<string, number>();
-let frames = 0, triangles = 0, drawnTotal = 0, crashDrawn = 0, levelsWithCrash = 0, flatTotal = 0;
+let frames = 0, unnamed = 0, triangles = 0, drawnTotal = 0, crashDrawn = 0, levelsWithCrash = 0, flatTotal = 0;
 const flatMissing = new Map<string, number>();
 
 for (const f of files) {
@@ -63,7 +64,16 @@ for (const f of files) {
   if (wanted.length && !wanted.map((w) => w.toUpperCase()).includes(id)) continue;
   const nsf = loadNsf(new Uint8Array(readFileSync(f)));
 
-  // 1. every frame of every animation
+  // 1. every frame of every animation, with the models the scripts' animation records give it
+  const models = new Map<number, Set<number>>();
+  for (const e of nsf.entries.values()) {
+    if (e.type !== 11) continue;
+    for (const item of e.items) for (let o = 0; o + 0x14 <= item.length; o += 4) {
+      const model = u32(item, o + 0xc), anim = u32(item, o + 0x10);
+      if (item[o] !== 1 || nsf.entries.get(model)?.type !== 2 || nsf.entries.get(anim)?.type !== 1) continue;
+      (models.get(anim) ?? models.set(anim, new Set()).get(anim)!).add(model);
+    }
+  }
   for (const e of nsf.entries.values()) {
     if (e.type === 2) {
       const h = modelHeader(e.items[0]);
@@ -77,18 +87,16 @@ for (const f of files) {
     if (e.type !== 1) continue;
     for (const [i, item] of e.items.entries()) {
       frames++;
-      const model = nsf.entries.get(u32(item, 0x10));
-      if (!model || model.type !== 2) {
-        bad(`${id} ${entryName(e.eid)}[${i}]: model ${entryName(u32(item, 0x10))} not in the level`);
-        continue;
-      }
+      if (!models.has(e.eid)) unnamed++;
+      for (const eid of models.get(e.eid) ?? []) {
+      const model = nsf.entries.get(eid)!;
       const d = decodeModelFrame(model.items, item);
       triangles += d.triangles.length;
       const real = d.problems.filter((p) => !p.includes("header says"));
       if (real.length) bad(`${id} ${entryName(e.eid)}[${i}]: ${real.slice(0, 2).join("; ")}`);
       const compressed = model.items.length >= 6 && model.items[5].length > 0;
       if (compressed && model.items[5].length !== 4 * d.decoded) bad(`${id} ${entryName(e.eid)}[${i}]: ${d.decoded} vertices read, bit-width table has ${model.items[5].length / 4}`);
-      const left = item.length - u32(item, 0x14) - d.dataBytes;
+      const left = item.length - u32(item, 0x18) - d.dataBytes;
       if (compressed ? left !== 4 : left < 0 || left > 3) bad(`${id} ${entryName(e.eid)}[${i}]: ${left} bytes of vertex data left`);
       const h = modelHeader(model.items[0]);
       for (const t of d.triangles) {
@@ -97,6 +105,7 @@ for (const f of files) {
           bad(`${id} ${entryName(e.eid)}[${i}]: texture ${(t.command & 0x1ff).toString(16)} past the table`);
           break;
         }
+      }
       }
     }
   }
@@ -115,6 +124,8 @@ for (const f of files) {
     continue;
   }
   const rt = player.runtime;
+  // an object the scripts shrink to nothing (the bubble Crash arrives in starts so) is drawn, with nothing to see
+  const shrunk = (obj: number) => [0, 4, 8].every((o) => Math.abs(rt.ram.r32(obj + 0x78 + o)) < 64);
   let drawn = 0, crash = 0, animated = 0, flat = 0;
   const kinds = new Set<string>();
   const built = new Set<string>();
@@ -128,7 +139,7 @@ for (const f of files) {
       if (d.quads) {
         flat++;
         const m = d.matrix;
-        if (![...m].every(Number.isFinite) || [0, 1, 2, 4, 5, 6].every((k) => m[k] === 0)) bad(`${id} ${entryName(rt.entryOf(d.obj))}: flat matrix ${[...m].slice(0, 11).map((v) => v.toFixed(3)).join(" ")}`);
+        if (![...m].every(Number.isFinite) || (!shrunk(d.obj) && [0, 1, 2, 4, 5, 6].every((k) => m[k] === 0))) bad(`${id} ${entryName(rt.entryOf(d.obj))}: flat matrix ${[...m].slice(0, 11).map((v) => v.toFixed(3)).join(" ")}`);
         if (!d.quads.every((q) => q.corners.every(Number.isFinite))) bad(`${id} ${entryName(rt.entryOf(d.obj))}: quad corners not finite`);
         if (built.has(d.key)) continue;
         built.add(d.key);
@@ -140,20 +151,19 @@ for (const f of files) {
       if (d.obj === player.object) crash++;
       const key = `mode ${d.mode} kind ${d.kind}`;
       kinds.add(key);
-      // ported: modes 1, 6, 8, 10, 12, 19; kinds 0, 2 (kind 0, additive), 3 (kind 0 with an off-screen cull), 4, 5
-      if (![1, 6, 8, 10, 12, 19].includes(d.mode) || ![0, 2, 3, 4, 5].includes(d.kind)) modes.set(key, (modes.get(key) ?? 0) + 1);
-      if (d.mode === 10 && (d.flash[0] || d.flash[1] || d.flash[2] || d.flash[3] < 0 || d.flash[3] > 1)) bad(`${id} ${d.key}: mode 10 flash ${d.flash.join(" ")}`);
-      if (d.mode === 10) dark.push(d.flash[3]);
-      if (d.mode === 6) {
+      // ported: modes 6, 8, 10, 14, 18, 22, 26, 30; kinds 0-4, 6, 7
+      if (![6, 8, 10, 14, 18, 22, 26, 30].includes(d.mode) || ![0, 1, 2, 3, 4, 6, 7, 0x107].includes(d.kind)) modes.set(key, (modes.get(key) ?? 0) + 1);
+      if (d.mode === 8) dark.push(d.flash[3]);
+      if (d.mode === 10) {
         const w = d.water ? (d.water[0] === 1 ? "model" : "world") : "none";
         water.set(w, (water.get(w) ?? 0) + 1);
-        if (d.water && ![1, 2].includes(d.water[0])) bad(`${id} ${d.key}: mode 6 water space ${d.water[0]}`);
+        if (d.water && ![1, 2].includes(d.water[0])) bad(`${id} ${d.key}: mode 10 water space ${d.water[0]}`);
       }
-      if ((d.mode === 19 || d.mode === 8) && !d.clip) bad(`${id} ${d.key}: mode ${d.mode} without a cut height`);
-      if (d.mode === 12 && d.mirror === null) bad(`${id} ${d.key}: mode 12 without a mirror height`);
-      if ((d.kind === 4 || d.kind === 5) && !d.light) bad(`${id} ${d.key}: kind ${d.kind} without light rows (draw kind ${rt.ram.u8at(d.obj + 0x120)})`);
+      if ((d.mode === 22 || d.mode === 18) && !d.clip) bad(`${id} ${d.key}: mode ${d.mode} without a cut height`);
+      if ((d.mode === 14 || d.mode === 30) && d.mirror === null) bad(`${id} ${d.key}: mode ${d.mode} without a mirror height`);
+      if ((d.kind === 3 || d.kind === 4) && !d.light) bad(`${id} ${d.key}: kind ${d.kind} without light rows (draw kind ${rt.ram.u8at(d.obj + 0x120)})`);
       const m = d.matrix;
-      if (![...m].every(Number.isFinite) || [0, 1, 2, 4, 5, 6, 8, 9, 10].every((k) => m[k] === 0)) bad(`${id} ${d.key}: matrix ${[...m].slice(0, 11).map((v) => v.toFixed(3)).join(" ")}`);
+      if (![...m].every(Number.isFinite) || (!shrunk(d.obj) && [0, 1, 2, 4, 5, 6, 8, 9, 10].every((k) => m[k] === 0))) bad(`${id} ${d.key}: matrix ${[...m].slice(0, 11).map((v) => v.toFixed(3)).join(" ")}`);
       if (built.has(d.key)) continue;
       built.add(d.key);
       const decoded = decodeModelFrame(d.model, d.frame, d.next);
@@ -161,16 +171,16 @@ for (const f of files) {
       if (real.length) bad(`${id} ${d.key}: ${real.slice(0, 2).join("; ")}`);
       const triangles = d.clip ? cutTriangles(decoded.triangles, d.mode, ...d.clip) : decoded.triangles;
       if (d.clip) {
-        // no piece crosses the height, and mode 19 keeps one side of it only
+        // no piece crosses the height, and mode 22 keeps one side of it only
         const [level, side] = d.clip;
         for (const t of triangles) {
           const s = [1, 4, 7].map((k) => Math.sign(level - t.positions[k]));
           if (s.includes(1) && s.includes(-1)) bad(`${id} ${d.key}: a piece crosses the height ${level}`);
-          if (d.mode === 19 && s.includes(side < 0 ? 1 : -1)) bad(`${id} ${d.key}: mode 19 kept the wrong side of ${level}`);
+          if (d.mode === 22 && s.includes(side < 0 ? 1 : -1)) bad(`${id} ${d.key}: mode 22 kept the wrong side of ${level}`);
         }
         cuts.set(d.mode, (cuts.get(d.mode) ?? 0) + Number(triangles.length !== decoded.triangles.length));
       }
-      const mesh = buildModelMesh(d.model, { triangles }, layers, d.light !== null, d.kind === ADDITIVE_KIND);
+      const mesh = buildModelMesh(d.model, { triangles }, layers, d.light !== null, forcedBlend(d.kind));
       if (mesh.missingPages) bad(`${id} ${d.key}: ${mesh.missingPages} texture pages not in the level`);
       if (mesh.skipped) bad(`${id} ${d.key}: ${mesh.skipped} triangles with textures out of range`);
     }
@@ -186,11 +196,11 @@ for (const f of files) {
   const who = entryName(rt.entryOf(player.object));
   console.log(`${id}: ${drawn} object draws in 300 frames (player ${who} ${crash}${animated ? "" : ", no animation"}), ${flat} sprite / text draws, ${built.size} meshes built, ${[...kinds].join(", ")}`);
 }
-console.log(`\n${frames} animation frames decoded (${triangles} triangles); ${drawnTotal} object draws, Crash drawn in ${levelsWithCrash} levels`);
+console.log(`\n${frames} animation frames decoded (${triangles} triangles), ${unnamed} named by no animation record; ${drawnTotal} object draws, Crash drawn in ${levelsWithCrash} levels`);
 console.log(`${flatTotal} sprite / text draws; not drawn as the game does:`, flatMissing.size ? [...flatMissing].map(([k, v]) => `${k} x${v}`).join("; ") : "none");
-if (dark.length) console.log(`mode 10 draws: ${dark.length}, toward black by ${dark.filter((a) => a >= 1).length} fully, ${dark.filter((a) => a > 0 && a < 1).length} partly, ${dark.filter((a) => a <= 0).length} not at all`);
+if (dark.length) console.log(`mode 8 draws: ${dark.length}, toward black by ${dark.filter((a) => a >= 1).length} fully, ${dark.filter((a) => a > 0 && a < 1).length} partly, ${dark.filter((a) => a <= 0).length} not at all`);
 console.log("meshes cut at a height:", [...cuts].map(([k, v]) => `mode ${k}: ${v}`).join("; "));
-console.log("mode 6 draws by water level:", [...water].map(([k, v]) => `${k}: ${v}`).join("; "));
+console.log("mode 10 draws by water level:", [...water].map(([k, v]) => `${k}: ${v}`).join("; "));
 console.log("render modes / emitter kinds not ported yet:", modes.size ? [...modes].map(([k, v]) => `${k}: ${v}`).join("; ") : "none");
 if (missing.size) console.log("matrix builders not ported:", [...missing].map(([k, v]) => `${k} x${v}`).join("; "));
 console.log(problems ? `${problems} problems` : "no problems");

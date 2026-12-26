@@ -1,16 +1,16 @@
-// Crash 2's two particle fields, drawn by main_loop (80011CDC-80011D78) after the world and before the objects while
+// The two particle fields (Crash 3 addresses here), drawn by main_loop after the world and before the objects while
 // g_updateMask has 1 or 0x20000000:
-// - streaks (80044F54, zone flag 0x10): the stars flying past in the title sequence, and the rain and the snow of the
+// - streaks (80043050 effect_draw_rain, zone flag 0x10): the stars flying past in the title sequence, and the rain and the snow of the
 //   levels: semi-transparent lines from where each point was last frame to where it is now, in a box of points that
 //   repeats around the camera;
-// - dots (80045218, zone flag 0x400000): 1×1 grey points in fixed directions, a starry sky.
-// Both take their places from the same random numbers, started again every frame. FUN_80020A24 fills their settings
+// - dots (80043310, zone flag 0x400000): 1×1 grey points on a sphere around the camera, a starry sky.
+// Both take their places from the same random numbers, started again every frame. 80021E94 fills their settings
 // (stepEffects, from properties 0x1B5, 0x1B6 and 0x2AA of the camera's settings item).
 //
 // They come out in the game's screen pixels (512 across, 216 down) with the ordering-table slot they go in, for the
 // view to place among the rest.
 import type { Ram } from "./ram.ts";
-import { cameraMatrix, gteDivide, gteMulMatrix, gteRotate, type Trig12 } from "./gool/gte.ts";
+import { cameraMatrix, gteDivide, gteRotate, type Trig12 } from "./gool/gte.ts";
 
 /** Properties 0x1B5 (s16: x, y, z step, count, y offset, slot), 0x1B6 (colours, draw mode) and 0x2AA (dots). */
 export interface EffectSettings {
@@ -29,7 +29,7 @@ export interface ParticleField {
 
 const s16 = (v: number) => (v << 16) >> 16;
 
-/** The effects' part of FUN_80020A24: 80062A6C-80062AA0. `flags` is 80062AD8. */
+/** The effects' part of 80021E94: 80067714-80067748. `flags` is 80067A28. */
 export function stepEffects(ram: Ram, flags: number, set: EffectSettings, paused: boolean, updateMask: number): void {
   if (!(flags & 0x400000)) ram.w32(0x80067748 | 0, 0);
   else if (set.dots) {
@@ -41,7 +41,7 @@ export function stepEffects(ram: Ram, flags: number, set: EffectSettings, paused
   }
   const p = set.streaks;
   if (p) {
-    // g_updateMask 0x10000000: the scripts give the step and the count (g[85]-g[88], 8006CCC4-8006CCD0)
+    // g_updateMask 0x10000000: the scripts give the step and the count (8006904C-80069058)
     const own = (updateMask & 0x10000000) !== 0;
     if (!paused) {
       const now = ram.r32(0x8006771c | 0), z = ram.r32(0x80067720 | 0) | 0;
@@ -60,7 +60,7 @@ export function stepEffects(ram: Ram, flags: number, set: EffectSettings, paused
   if (c) [0x80067724, 0x80067728, 0x8006772c].forEach((at, i) => ram.w32(at | 0, c[i] | 0));
 }
 
-/** The random numbers of both routines (80045060): eight new bits a time, in the top byte. */
+/** The random numbers of both routines: eight new bits a time, in the top byte. */
 function randomBytes(): () => number {
   let a = 0x30125400, b = 0x493583fe;
   return () => {
@@ -115,9 +115,8 @@ export function objectLines(ram: Ram, trig: Trig12, lines: ObjectLine[]): Partic
 }
 
 /**
- * The fields to draw this frame. `world`: the world is drawn, so the GTE holds the camera's matrix (80060774, set at
- * 80011BB4); without it, what camera_setup_matrices left there: roll and pitch (80060754 before the yaw product),
- * without FUN_80017AF8's y scale and turned z.
+ * The fields to draw this frame, through the camera's matrix (80065CB0), which main_loop loads whether or not it draws
+ * the world (Crash 2 did only with it).
  */
 export function particleFields(ram: Ram, trig: Trig12, updateMask: number): ParticleField[] {
   const out: ParticleField[] = [];
@@ -127,13 +126,7 @@ export function particleFields(ram: Ram, trig: Trig12, updateMask: number): Part
   const dots = flags & 0x400000 ? ram.r32(0x80067748 | 0) | 0 : 0;
   if (!streaks && !dots) return out;
   const h = ram.r32(0x80065d54 | 0) & 0xffff;
-  let m: number[][];
-  if (updateMask & 1) m = cameraMatrix(ram, trig);
-  else {
-    const pitch = ram.r32(0x80065cfc | 0), roll = ram.r32(0x80065d04 | 0);
-    const [sr, cr, sp, cp] = [trig.sin(-roll), trig.cos(-roll), trig.sin(-pitch), trig.cos(-pitch)].map(s16);
-    m = gteMulMatrix([[cr, s16(-sr), 0], [sr, cr, 0], [0, 0, 0x1000]], [[0x1000, 0, 0], [0, cp, s16(-sp)], [0, sp, cp]]);
-  }
+  const m = cameraMatrix(ram, trig);
 
   if (streaks) {
     const MASK = ~0x10000; // bit 16 cleared, so x's borrow does not reach y
@@ -142,20 +135,21 @@ export function particleFields(ram: Ram, trig: Trig12, updateMask: number): Part
     const was = ((ram.r32(0x80067714 | 0) & MASK) - at) & MASK, wasZ = (ram.r32(0x80067718 | 0) - cam[2]) | 0;
     const now = ((ram.r32(0x8006771c | 0) & MASK) - at) & MASK, nowZ = (ram.r32(0x80067720 | 0) - cam[2]) | 0;
     const moved = (was - now) | 0, movedZ = (wasZ - nowZ) | 0;
-    const middle = ((((ram.r32(0x80067730 | 0) + 2048) | 0) << 16) | 0x1000) | 0;
+    // the box is 32768 wide and deep and 16384 high, around the camera (Crash 2: 8192 and 4096, and a y offset)
+    const middle = 0x20004000;
     const colors = [ram.r32(0x80067724 | 0) & 0xffffff, ram.r32(0x80067728 | 0) & 0xffffff];
     const next = randomBytes();
     const lines: number[] = [];
     for (let i = 0; i <= streaks; i++) {
       const r1 = next(), r2 = next(), r3 = next();
-      const base = (r1 >>> 19) | (r2 >>> 4);
-      let a = (base + was) & 0x0fff1fff, b = (base + now) & 0x0fff1fff;
+      const base = (r1 >>> 17) | (r2 >>> 2);
+      let a = (base + was) & 0x3fff7fff, b = (base + now) & 0x3fff7fff;
       if (((a - b) | 0) !== moved) continue; // it came round the box this frame
       a = (a - middle) & MASK;
       b = (b - middle) & MASK;
-      const za = ((r3 >>> 18) + wasZ) & 0x1fff, zb = ((r3 >>> 18) + nowZ) & 0x1fff;
+      const za = ((r3 >>> 17) + wasZ) & 0x7fff, zb = ((r3 >>> 17) + nowZ) & 0x7fff;
       if (za - zb !== movedZ) continue;
-      const p = project(m, [s16(a), a >> 16, za - 7168], h), q = project(m, [s16(b), b >> 16, zb - 7168], h);
+      const p = project(m, [s16(a), a >> 16, za - 0x4000], h), q = project(m, [s16(b), b >> 16, zb - 0x4000], h);
       if (!p || !q) continue;
       if ((p[1] < 0 && q[1] < 0) || (p[1] > 216 && q[1] > 216) || (p[0] < 0 && q[0] < 0) || (p[0] > 511 && q[0] > 511)) continue;
       lines.push(p[0], p[1], colors[0], q[0], q[1], colors[1]);
@@ -169,12 +163,14 @@ export function particleFields(ram: Ram, trig: Trig12, updateMask: number): Part
     const lines: number[] = [];
     for (let i = 0; i <= dots; i++) {
       const r1 = next(), r2 = next(), r3 = next();
-      // kept 112 away from the camera's axis; x only from the right: the game tests it after cutting it to 16 bits
-      let x = (r1 >> 20) & 0xffff, z = r3 >> 20;
-      if (x <= 112) x += 112;
-      if (z < 0 ? z >= -112 : z <= 112) z += z < 0 ? -112 : 112;
+      // a direction with y upward only, brought to about 4096 long: the largest side plus a quarter of the others
+      const x = r1 >> 20, y = Math.abs((r2 >> 20) >> shift), z = r3 >> 20;
+      const sides = [Math.abs(x), y, Math.abs(z)];
+      const far = Math.max(...sides), low = Math.min(sides[0], y), mid = Math.min(Math.max(sides[0], y), sides[2]);
+      const long = far + (low >> 2) + (mid >> 2);
+      const k = long ? Math.trunc(0x1000000 / long) : -1; // the MIPS divide by 0
       const grey = (next() >>> 24) | 0x40;
-      const p = project(m, [s16(x), s16(((r2 >> 20) + offset) >> shift), z], h);
+      const p = project(m, [s16((x * k) >> 12), s16(((y * k) >> 12) + offset), s16((z * k) >> 12)], h);
       if (!p || p[0] < 0 || p[0] > 511 || p[1] < 0 || p[1] > 216) continue;
       const c = grey * 0x10101;
       lines.push(p[0], p[1], c, p[0], p[1], c);

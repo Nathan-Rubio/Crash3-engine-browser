@@ -11,7 +11,7 @@ import { particleFields, stepEffects } from "../src/effects.ts";
 
 const dir = process.argv[2] ?? "../extracted";
 const files = readdirSync(dir, { recursive: true }).map(String);
-const exe = new Uint8Array(readFileSync(`${dir}/${files.find((f) => /SCUS_941\.54$/.test(f))}`));
+const exe = new Uint8Array(readFileSync(`${dir}/${files.find((f) => /SCUS_942\.44$/.test(f))}`));
 const trig = new Trig(exe);
 let problems = 0;
 const fail = (s: string) => {

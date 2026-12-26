@@ -142,7 +142,14 @@ export class Player {
         },
         look: () => {
           const p = ram.r32(G.player);
-          return p ? { free: (ram.r32(p + 0xac) & 0x80) !== 0, facing: ram.r32(p + 0x70), byFacing: (ram.r32(p + 0x100) & 0x4000000) !== 0, held: ram.r32(0x80065bf4 | 0) } : null;
+          const how = p ? ram.r32(p + 0x100) >>> 28 : 0;
+          return p ? { free: (ram.r32(p + 0xac) & 0x80) !== 0 && how !== 1 && how !== 8, facing: ram.r32(p + 0x70), held: ram.r32(0x80065bf4 | 0) } : null;
+        },
+        object: (at) => ({ position: [0x60, 0x64, 0x68].map((o) => ram.r32(at + o)), rotation: [0x6c, 0x70, 0x74].map((o) => ram.r32(at + o)) }),
+        skipLocked: () => ram.r32(0x800690a0 | 0) !== 0,
+        refresh: () => {
+          camera.update(this.cameraTarget(), ram.r32(0x80065bf4 | 0));
+          this.writeCamera(camera);
         },
         musicStart: () => rt.sound.musicStart(),
       };
@@ -221,12 +228,21 @@ export class Player {
     return z;
   }
 
+  /** g_cameraPos and g_cameraRot, also g[37]-g[42]. */
+  private writeCamera(camera: { position: number[]; rotation: number[] }): void {
+    const ram = this.rt.ram;
+    for (let a = 0; a < 3; a++) {
+      for (const at of [0x80065cf0, 0x80068f8c]) ram.w32((at + 4 * a) | 0, camera.position[a]);
+      for (const at of [0x80065cfc, 0x80068f98]) ram.w32((at + 4 * a) | 0, camera.rotation[a]);
+    }
+  }
+
   /** One game frame: the pad, the camera's zone and yaw, then every object (gool_update_all). */
   frame(
     held: number,
     zoneEid: number | null,
     steerYaw: number,
-    camera: { position: number[]; rotation: number[]; objectSettings?: (g149: number) => [number, number][]; effectSettings?: () => EffectSettings; projection?: number; zone?: { worlds: number[] } | null } | null = null,
+    camera: { position: number[]; rotation: number[]; objectSettings?: (height: () => number) => [number, number][]; effectSettings?: () => EffectSettings; projection?: number; zone?: { worlds: number[] } | null } | null = null,
     gameMode: number | null = null,
   ): void {
     if (!this.obj) return;
@@ -238,10 +254,7 @@ export class Player {
     if (camera) {
       // camera_setup_matrices (80017BC4): g_cameraPos (800607F4, x.8) and g_cameraRot (80060800); objects that sit
       // in front of the camera (the HUD counters, the warp-in light) place themselves from these
-      for (let a = 0; a < 3; a++) {
-        rt.ram.w32((0x80065cf0 | 0) + 4 * a, camera.position[a]);
-        rt.ram.w32((0x80065cfc | 0) + 4 * a, camera.rotation[a]);
-      }
+      this.writeCamera(camera);
       // camera_set_path's projection distance H (80060884, property 0x130), for what projects points itself: the
       // scripts' vector sub-op 1 (FUN_8001ED60), text, the stars
       // (FUN_80016C58 makes it smaller while the pause screen shrinks the picture)
@@ -267,7 +280,7 @@ export class Player {
       rt.ram.w32(0x80065dc4 | 0, 0);
       rt.ram.w32(0x80065dc8 | 0, rt.cos(yaw) >> 4);
       // FUN_80020A24 (from camera_setup_matrices): the zone's object render mode and values
-      for (const [at, v] of camera.objectSettings?.(this.renderGlobals[2]) ?? []) rt.ram.w32(at, v);
+      for (const [at, v] of camera.objectSettings?.(() => rt.ram.r32(0x800690d0 | 0)) ?? []) rt.ram.w32(at, v);
       if (camera.effectSettings) {
         stepEffects(rt.ram, rt.ram.r32(0x80067a28 | 0), camera.effectSettings(), rt.paused, rt.ram.r32(G.updateMask));
         this.fields = particleFields(rt.ram, rt, rt.ram.r32(G.updateMask));

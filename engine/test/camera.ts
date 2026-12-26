@@ -86,7 +86,7 @@ for (const f of files) {
       const step = Math.min(len, 300 * 256);
       for (let a = 0; a < 3; a++) target[a] += Math.trunc((d[a] / len) * step);
       try {
-        if (cam.followMode === 7 && (waiting = waiting + 1) > 30) {
+        if (cam.followMode === 0x40 && (waiting = waiting + 1) > 30) {
           cam.post(0x400, [0]);
           waiting = 0;
         }
@@ -116,7 +116,7 @@ for (const f of files) {
       visitedZones.add(cam.zone.eid);
       visitedPaths.add(`${cam.zone.eid}:${cam.path.index}`);
       modes.set(cam.mode, (modes.get(cam.mode) ?? 0) + 1);
-      if (cam.followMode !== 5) follows.set(cam.followMode, (follows.get(cam.followMode) ?? 0) + 1);
+      if (cam.followMode !== 0x10) follows.set(cam.followMode, (follows.get(cam.followMode) ?? 0) + 1);
     }
   }
   console.log(`${hex}: ${zones.size} zones, camera went through ${visitedZones.size} zones and ${visitedPaths.size} paths`);

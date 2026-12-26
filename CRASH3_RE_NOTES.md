@@ -31,7 +31,13 @@ Prepared at the end of the Crash 2 project. Done:
 - Plan step 5: every level runs its scripts for the test's frames without a fault (`test/gool.ts`: 42 levels, 0 with faults).
   Sections "GOOL opcodes" and "The script runtime, changed". `test/physics.ts`, `turned` and the new `waves` pass too.
 
-Not done: "Plan" from step 5 on.
+- Plan step 6: scenery, cameras, object models, sprites, text and the particle fields draw (sections "Scenery and world
+  renderers", "Object models" and "Camera modes"). Seen in the browser at the start of 23 levels: scenery
+  looks right in 13 (02 0A 0B 0C 0E 10 12 14 18 1B 1C 1D 24); 25 and 28 are nearly all black, cause not known; 3B and 3C are menus; Crash
+  drawn, textured and animated in 10, 0C and 1B, HUD, Continue screen, title text and stars. **Not drawn: the sea of the
+  water levels and the ground of the flying levels**, meshes of their own (same section).
+
+Not done: "Plan" from step 7 on; Crash still falls through every floor.
 
 ## Disc (checked 2026-12-26)
 
@@ -237,7 +243,45 @@ counts are over all 2634 paths of the disc.
   this path's block in x, its row in z, origin x, z. The camera looks at the object at 8005C640: cell = ((position >> 8) - origin) / size,
   block = cell x / the path's count (17, or 12 in 1F). It moves at most one block and row per frame, through
   camera_grid_find_path 80023170, which looks for the neighbour in the links (0x109).
+- The engine has every mode since 2026-12-26 (`gamecamera.ts`); `test/camera.ts` runs all of them on the 42 levels.
 - camera_mode_800 also puts the camera at that object's place and angles after choosing the path.
+
+## Scenery and world renderers (2026-12-26, `scenery.ts`, `worldview.ts`)
+
+- The WGEO entry is Crash 2's, but **vertex offsets are unsigned** (80041140-80041170 shift them right by 2 without
+  sign) and everything is in quarters of a world unit's scale (origins 80018EBC, `>> 2`; camera `>> 10`). A world can so be
+  65,536 units wide. Read as signed, they gave the stray triangles of 1B.
+- Ordering-table slot = 1904 - mean depth / 32 (world units) for the world (80041744), models (8003CB24) and sprites
+  (8003D5D8); Crash 2 used the sum of the three depths. Text still does (800192F8), from 0x800 - H / 2.
+- Distance table 8005D350 (Crash 2's bytes), index (mean depth >> 5) >> property 0x307 (800676E0, 6 without it; it is 6 on
+  every path of the disc).
+- camera matrix 80065CB0 is loaded whether or not the world is drawn (main_loop), so stars use it in the title too.
+- world_render_mode_from_zone 80021E94 picks by zone flags 80067A28 (property 0x185); the last that matches wins:
+
+| Flag | Setup / triangles / quads | What | Where |
+|---|---|---|---|
+| none | 8003F518 / 80041648 / 800418CC | plain | |
+| 0x800004 | 80041E88 / 80042EF8 / 80042F70 | dark, two lights at 80067700 and 80067708: 4 (1300 - distance) each, used within 2100 (quarters) of the polygon's first vertex | 24, 25, 28 |
+| 8 | 80041E1C / 80041C64 / 80041D28 | water: vertices with y bit 2 move in x and z (80041B7C), those with y bit 3 take colour [80069118] | 0B, 0C, 0F, 10, 1D |
+| 0x8000000 | 80043004 / 800428D0 / 800429E4 | the same wave, and all but y bit 3 vertices go toward colour 0x282C300 by its sine | 04, 0E, 1C |
+| 0x40 | 80041E58 / 80042648 / 80042764 | y bit 2 pulses to black; else, first vertex with y bit 3, fade near the camera | 12, 1E |
+
+- Crash 2's renderers 0x20, 0x100, 0x200, 0x8000 and 0x200000 are gone.
+- Streaks (rain) 80043050: the box is 32768 x 16384 x 32768. Dots (stars) 80043310: brought onto a sphere, y upward only.
+- **Not ported: the sea** (flag 0x1000000, levels 0D 19 21 27, and 0E 1C as a ceiling): 80043FFC, 800452A0 and 8005D370 build it each
+  frame from entries Wat1R, Wat2R (14 items each) and Wat3R-WatER (three to a level); **the ground of the flying levels**
+  (flag 0x10000000, 05 13 17 1F): 800435DC, from Ter1R-Ter4R. Also flags 0x4000000 (property 0x2F9) and 0x345.
+
+## Object models (2026-12-26, `objmodel.ts`, `objmesh.ts`, `gool/water.ts`)
+
+- An animation frame no longer names its model: the script's animation record does (+0xC model, +0x10 frames). The
+  frame's header size is at +0x18, its place offset at +8, and vertex bytes are worth 32. All 57,210 frames decode.
+- Emitter kinds (obj+0x122): 0 plain, 1 fading in with distance (3072 to 5120), 2 all additive, 3 and 4 lit (4 and 5 in Crash 2), 7 all
+  additive with an own shade.
+- Render modes (obj+0x121, else 80067A1C): 6 plain, 8 dark zones and moving light, 10 in water, 14 and 30 with a reflection in
+  water, 18 and 22 cut at a height, 26. The zone's default is 6, 10 under flag 1 with property 0x186, 8 under 0x8800004.
+  Modes 18, 22 and 30 come up in none of the tests, so they are unseen.
+- In screen space a model is at 16 times the projection distance and 16 times the size; the engine draws it at 1/16.
 
 ## Addresses moved (2026-12-26)
 
@@ -293,8 +337,7 @@ where the two disagreed. All 8005xxxx-8006xxxx below; Crash 2 on the left, the f
 - 10804 (three zero words used as angles).
 - `test/channel.ts` and `test/ground.ts` run Crash 2 code by address, and need Crash 3's routines first.
 
-**Known differences left for later**: render modes are numbered differently (the default is 6, was 1; the engine still
-uses Crash 2's numbers for its own defaults); obj+0x100 state bits in `effect` and `player.ts`; the hoverboard-like state 10
+**Known differences left for later**: obj+0x100 state bits in `effect` and `player.ts`; the hoverboard-like state 10
 in 8001E78C; box records in model frames moved by 4 (solid_register 8002D0E8).
 
 Tests after the move (`node test/<name>.ts ../extracted`): `levels`, `music`, `scenery`, `slst` and `streams` pass, as before. `gool`:
@@ -320,7 +363,7 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
 3. **Name the program**: done 2026-12-26 (`NameCrash3.java`).
 4. **Move the addresses**: done 2026-12-26 (section "Addresses moved").
 5. **GOOL**: done 2026-12-26, but for the GOOL listing tools (`decompile.ts`, `gooldis`, `goolformat`), still Crash 2's.
-6. **See it**: worlds, zones, camera, then the new model format, then sprites and text.
+6. **See it**: done 2026-12-26, but for the sea and the flying levels' ground, which go with step 8.
 7. **Play it**: physics, collision, solids, spawning, deaths, level changes; then sound, memory card, warp room, HUD, pause.
 8. **New ways to play**, one at a time, with the levels that use them.
 9. **Demos**: Crash 3 has 7 PBAK entries, so the frame by frame comparison works here too. Do it as soon as levels run, not
