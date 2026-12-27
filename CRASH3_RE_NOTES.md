@@ -47,6 +47,8 @@ Prepared at the end of the Crash 2 project. Done:
 - Plan step 9, demos: the title's seven demos play as in the original, to the same last frame, place and state
   (section "The demos, beside the real game").
 
+- The sound effects are Crash 3's own code and match the demos' recordings (section "Sound").
+
 - The 19 ordinary levels and the four jet ski levels can be finished, and the five bosses beaten (sections "The ordinary levels, played to their ends"
   "The boss fights" and "The jet ski levels, sailed to their ends").
 
@@ -466,9 +468,8 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
   placeholder. The shadow objects are at 800690C4 and 800691E0, the owners' draw records at 80060A98 / 80060A9C. The table 8005C230
   is the flash setup by emitter kind (record word 10).
 - **Tests:** pass: camera collide collision death fade gool leftovers levelchange levels music objects pause physics flight race scenery slst
-  spawns streams surface touch turned waves card demo. Fail: `soundends` (the spin's sound spn0A stops after about 14 frames in 12 and 1E; not known whether
-  Crash 3's script does that, and the test finds no spins in 11), `sound` (28, 3A, 3B: no music; the test may read a Crash 2 offset),
-  `effects` (title without stars in the test), `entities` (a camera item in 0D). Written for Crash 2's levels and not moved over:
+  spawns streams surface touch turned waves card demo. `sound` and `soundends` too since the sound code was
+  ported (section "Sound"). Fail: `effects` (title without stars in the test), `entities` (a camera item in 0D). Written for Crash 2's levels and not moved over:
   credits disc gooldis goolformat ground jetpack looks mud snowgo.
 - Opcode 0x43 sub 0 (800296F8, `bounceTrace`; the octree part 80028ED8, `bounceLeaf`) is ported: it moves a thing until a solid
   object or a wall is in the way and turns its speed there. Thrown fruit (FruiC, every level) and SwiOC (0E, 1C) use it.
@@ -494,14 +495,40 @@ ordinary play, except the seeds):
 
 Differences left. Traced to memory the scripts read without setting it, which holds what was there before:
 - 0E: Aku Aku's angle (DoctC +0x1A8), and the bubbles that start from him.
-- 0B, 18: flag 0x1000000 of +0xA8 from PartC's +0xE0. 11: one random number taken a frame earlier (ChoOC).
+- 0B, 18: flag 0x1000000 of +0xA8 from PartC's +0xE0.
 - 13, 19: for the first frame the camera follows an object left from the title (8005C640). Given the same camera, 19 loses more
   than half of its differences. In 13 the camera object (BarOC subtype 6, state 2) also eases from three unset values
   (+0x140, +0x14C, +0x158). It agrees with the original by frame 300; later sparks and shots differ by random numbers.
-Not traced one by one: the rest in 19 (fruit a frame behind until collected, mines up to 12 units off).
+Not traced one by one: the rest in 19 (fruit a frame behind until collected, mines up to 12 units off). The frame clock carried
+from level to level (section "Sound") removed more than half of them, and most of 11's.
 Harmless: DispC +0x64, the vibration words g[112] and g[113].
 
-Not covered: sound, the picture itself, and all that the demos don't show (bosses, motorbikes, the tiger, menus).
+Not covered: the music, the picture itself, and all that the demos don't show (bosses, motorbikes, the tiger, menus).
+
+## Sound (2026-12-26, `audio/gamesound.ts`, `tools/duckstation/sounds.py`)
+
+The engine still ran Crash 2's sound code. Crash 3's (80033000-80035400) differs in:
+- Voices: effects use 16-23 in every level (80060B04 = 0x10), music 0-15. Crash 2 chose by level.
+- **Reach** (flags bits 9-12, FUN_8003328C): distances are divided by 1 << (reach + 6), so each step up carries twice as far. 0 = as
+  loud everywhere, and not following its object. A level's own is 5, or 6 in 05 0A 0D 0E 11 13 14 15 17 19 1C 1F 20 21 25 27
+  (FUN_80033000). sound_control 8 sets it (1 = the level's own); 9 does nothing; 10 is debug text, 11 reverb.
+- sound_play answers -99 when it can't play, and always resets the template then. sound_control ignores -99. The template's object is
+  1 = whoever plays it; sound_control 5 can give another, or 0 for none.
+- Volumes given to sound_control are scaled by the option too.
+- sound_control 14 without 0x100 reads how open a mouth is from a speech entry's second item (800340A8), 4 bits a frame.
+- Music in mono when the option says so (8005AA14). The reverb is never on.
+- Flags moved: reverb 0x2000, stream state 0x38000, waiting 0x40000, voice bits 19-24.
+- **The frame clock runs on from level to level** (`LevelCarry.clock`): new objects are stamped with it (+0xE0). Ours started again at
+  1, which made the fires of 11 (ChoOC, sound Fl1aA) sound 60 frames too early. gool_objects_init clears only g_frameCount.
+
+The voice table (8006C7D8, 0x50 a voice) is in the demo recordings; `sounds.py` sets both games' sounds side by side. The same sample
+within a frame: 06 146 of 151, 0B 402 of 402, 0E 812 of 835, 11 383 of 385, 13 169 of 212, 18 329 of 333, 19 154 of 155. The rest follow the
+known differences in the demos (bubbles, sparks, random numbers). Volumes agree, except where those bubbles are paired up in another order.
+- **The spin** (spn0A) stops early on purpose: WillC @f74 fades it over 3 frames when he stops turning. In the four demos with spins
+  every one starts and ends on the same frame as in the real game (in 13, one frame apart).
+- A voice often frees a frame later than in the original, because the console's own time per frame is not simulated. The sample is over by then.
+- **28, 3A and 3B have no music**: their zones name none (zone header +0x2E4). The test read Crash 2's +0x2A4.
+- Not compared: the music, and what actually comes out of the speakers.
 
 ## The ordinary levels, played to their ends (2026-12-26, `tools/autopilot.ts`, `test/playthrough.ts`)
 

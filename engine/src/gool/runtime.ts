@@ -116,6 +116,8 @@ export interface LevelCarry {
   reload: boolean;
   /** The camera's two look states (GameCamera.looks), which the game never resets. */
   looks?: Look[];
+  /** The frame clock, which runs on from level to level: what a new level's objects are stamped with (obj+0xE0). */
+  clock?: number;
 }
 /** One look state (Crash 3 8005C6BC and 8005C6D4). */
 export interface Look { on: number; next: number; wait: number; blend: number[] }
@@ -228,8 +230,11 @@ export class GoolRuntime {
     this.nsf = nsf;
     this.ram = new Ram(nsf, HEAP_START);
     const ram = this.ram;
-    if (carry) ram.load(KEEP_START, carry.memory);
-    else {
+    if (carry) {
+      ram.load(KEEP_START, carry.memory);
+      this.clock = carry.clock ?? this.clock;
+      this.prevClock = (this.clock - 0x22) | 0;
+    } else {
       // PS-X EXE: text/data size at 0x1C, loaded at 0x80010000 from file offset 0x800
       const size = new DataView(exe.buffer, exe.byteOffset).getUint32(0x1c, true);
       ram.load(EXE_BASE, exe.subarray(0x800, 0x800 + size));
@@ -258,7 +263,7 @@ export class GoolRuntime {
     // the VIDO entry type's handler slot 0 (8005B42C: FUN_80027A38): the stream pool, in levels 2 and 0x3C
     this.streams = new StreamPool(ram, nsf, (word) => this.resolve(word));
     this.streams.create(ram.r32(header + 8));
-    // the ADIO and MIDI entry types' handler slot 0 (sound_system_init 800324A8, music_init 80033D10)
+    // the ADIO and MIDI entry types' handler slot 0 (sound_system_init 8003315C, music_init 80034B8C)
     this.sound = new GameSound(this, ram.r32(header + 8), audio);
     // zdat_level_start (8001F9C4): g_updateMask and g_updateMaskNext 0x0C01FFFF; then level_preload_common_gool's
     // FUN_8002F228(1) (the per-attempt state, below)
@@ -795,7 +800,7 @@ export class GoolRuntime {
     if (ram.r32(G.levelId) === 2 || ram.r32(G.levelId) === 0x3c) this.card.free();
     // and the VIDO type's slot 4 (FUN_80027B9C): the streams go (the engine puts back the texture pages they drew in)
     this.streams.free();
-    return { memory: ram.bytes(KEEP_START, KEEP_END - KEEP_START).slice(), reload };
+    return { memory: ram.bytes(KEEP_START, KEEP_END - KEEP_START).slice(), reload, clock: this.clock };
   }
 
   /** FUN_80019BBC(obj, event): removes an object and its children (sending event 0x1A00 first when asked). */
@@ -808,7 +813,7 @@ export class GoolRuntime {
       this.kill(c, event);
       c = next;
     }
-    this.sound.release(obj); // FUN_80032808
+    this.sound.release(obj); // FUN_800334D0
     const flags = G.entityFlags + 4 * (ram.r32(obj + 0xb8) >> 8);
     ram.w32(flags, ram.r32(flags) & ~1);
     ram.w32(obj, 0);
@@ -2153,14 +2158,14 @@ export class GoolRuntime {
         case 0x3f: case 0x46: callA(() => this.opSpawn(obj, w)); break;
         case 0x40: callA(() => this.opEntry(obj, w)); break;
         case 0x41: callA(() => {
-          // gool_op_play_sound (80038C14): the volume operand (bits 12-23, a halfword), the sample operand (bits
+          // gool_op_sound_play (8003780C): the volume operand (bits 12-23, a halfword), the sample operand (bits
           // 0-11, the word naming it); sound_play's handle into +0x12C
           const volume = this.refC(obj, w >>> 12);
           const sample = this.refC(obj, w);
           ram.w32(obj + 0x12c, this.sound.play(obj, sample, ram.s16(volume)));
         }); break;
         case 0x42: callA(() => {
-          // gool_op_sound_control (80038D08): the operand (bits 0-11), the target from a variable (bits 12-17; 0 the
+          // gool_op_sound_control (800378F8): the operand (bits 0-11), the target from a variable (bits 12-17; 0 the
           // next sound's template), the kind (bits 20-23; 15 = stop), bit 18 stop when the fades end, bit 19 fade;
           // sound_control's result into +0xD4
           const at = this.refC(obj, w);
@@ -3431,7 +3436,7 @@ export class GoolRuntime {
       case 3: break; // FUN_800324A0 is empty in this build
       case 4: ram.w32(ram.r32(p) + 0x18, ram.r32(0x80065d60 | 0)); break; // the object's zone <- 800608D0
       case 5: ram.w16(SND.masterStep, -0x1f0); break; // Crash 3 80034C0C: the master volume fades out
-      case 6: this.sound.musicVariant(ram.r32(p)); break; // FUN_80033DE0: Aku Aku's tune on or off
+      case 6: this.sound.musicVariant(ram.r32(p)); break; // FUN_80034C1C: Aku Aku's tune on or off
       case 7: {
         // FUN_80019E5C: in each resident neighbour of the current zone, the objects not spawned from an entity get
         // event 0x1A00 and are killed (FUN_80019E28 / FUN_80019D30)

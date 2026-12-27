@@ -13,6 +13,8 @@ export type AudioMessage =
   /** Loads level music: VAB header, VAB body, SEP; it plays on voices [0, voices). */
   | { t: "music"; vh: Uint8Array; body: Uint8Array; sep: Uint8Array; voices: number }
   | { t: "unmusic" }
+  /** The music in mono (SsSetMono) or stereo; it stays for the music loaded later. */
+  | { t: "mono"; on: boolean }
   | { t: "seq"; op: "play" | "pause" | "replay" | "stop"; seq: number; loops?: number }
   | { t: "seqVolume"; seq: number; left: number; right: number }
   /** The SPU's main volume (SsSetMVol), 0 - 127: the music and the sound effects. */
@@ -40,6 +42,7 @@ export class AudioHost {
   readonly spu = new Spu();
   private samples = new Map<number, Uint8Array>();
   private music: Sequencer | null = null;
+  private mono = false;
   /** Tag of the sound effect on each voice, 0 when none or already reported. */
   private tags = new Array<number>(VOICES).fill(0);
 
@@ -66,8 +69,13 @@ export class AudioHost {
           playing: (v: number) => spu.voices[v].playing,
         };
         this.music = new Sequencer(parseVab(m.vh), m.body, parseSep(m.sep), out, m.voices, SPU_RATE);
+        this.music.mono = this.mono;
         break;
       }
+      case "mono":
+        this.mono = m.on;
+        if (this.music) this.music.mono = m.on;
+        break;
       case "unmusic":
         this.music?.close();
         this.music = null;

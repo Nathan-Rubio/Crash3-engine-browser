@@ -21,6 +21,8 @@ demos, some of them in ordinary play too, that reading the code had missed. The 
     python compare.py crash2 <real folder> <our folder> 1E        what differs, and from which frame
     python compare.py crash2 <real> <ours> 1E --trace WillC,0,0 --frames 1-20    one object's fields in both
 
+    python sounds.py crash3 <real folder> <our folder> 1E          the sound effects, one by one (Crash 3 only)
+
 Recordings are game data and large (about 150 KB a frame): keep them out of the repository.
 
 **Tips from Crash 2**

@@ -111,7 +111,7 @@ for (const f of files) {
     writeFileSync(wavFile, out);
   }
   const h = zones.get(spawn.zone)!.header;
-  const startMusic = new DataView(h.buffer, h.byteOffset, h.byteLength).getUint32(0x2a4, true);
+  const startMusic = new DataView(h.buffer, h.byteOffset, h.byteLength).getUint32(0x2e4, true);
   if (missing) bad(`${missing} key-ons for samples the level did not send`);
   if (nan) bad("the mix is not a number");
   if (startMusic !== NULL_EID && !rt.sound.musicLoaded.length) bad(`no music, though the start zone names ${entryName(startMusic)}`);

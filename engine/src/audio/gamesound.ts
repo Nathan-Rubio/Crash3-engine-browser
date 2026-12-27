@@ -1,7 +1,7 @@
-// Crash 2's own sound code, ported: the sound effect voices (sound_play 80032B7C, sound_control 80032F18, the release
-// when an object dies 80032808, sound_update 800334A0 once a frame from frame_end) and the level music (music_update
-// 80034254, music_load 80033EE0, Aku Aku's tune 80033DE0). The GOOL runtime makes one when a level opens (nsf_open runs
-// the ADIO and MIDI entry types' handler slot 0: sound_system_init 800324A8 and music_init 80033D10). It keeps the
+// Crash 3's own sound code, ported: the sound effect voices (sound_play 80033864, sound_control 80033C54, the release
+// when an object dies 800334D0, sound_update 80034310 once a frame from frame_end) and the level music (music_update
+// 80035078, music_load 80034D14, Aku Aku's tune 80034C1C). The GOOL runtime makes one when a level opens (nsf_open runs
+// the ADIO and MIDI entry types' handler slot 0: sound_system_init 8003315C and music_init 80034B8C). It keeps the
 // game's records and sends the SPU and sequencer work to the audio side (host.ts) as messages; with no audio side (the
 // Node tests) it runs the same way, so what the scripts read back (handles, the "is it playing" queries) does not
 // depend on the browser.
@@ -10,13 +10,13 @@
 // of the audio side: a voice reports 3 (keyed on, envelope off) once its sample has played up to the block flagged as
 // the end without a repeat, which is how the SPU itself stops. Each game frame counts as 1/30 s of SPU time (1470
 // samples at 44100 Hz), as the engine runs game frames; the frame a sound starts in counts nothing, as frame_end
-// updates the sound (80016790) before it waits for the frame to pass. The page can fall behind and run a few game
+// updates the sound before it waits for the frame to pass. The page can fall behind and run a few game
 // frames at once, so the audio side may still be playing the last of a sample that is over here: it gets an "end", not
 // a key-off, and plays that out.
 //
 // Sounds can come from ADIO entries (kept in SPU memory while the level is open: entry_ref_resolve gives their SPU
 // address, tagged 0xC0000002) or from SDIO entries (one per chunk of type 5), which the game streams in: it finds or
-// loads the entry's page and copies it into SPU memory before the key-on (voice flags 0x7000 = 1 waiting for the
+// loads the entry's page and copies it into SPU memory before the key-on (voice flags 0x38000 = 1 waiting for the
 // entry, 2 for its page, 3 ready). Here every entry is in memory, so a streamed sound starts at the next
 // sound_update, as when its page was already there.
 
@@ -40,7 +40,7 @@ export const SND = {
   masterStep: 0x80060b00 | 0,
   /** main_loop's pause signal: 1 the frame the game paused, −1 the frame it went on, else 0. */
   pauseSignal: 0x80060888 | 0,
-  /** FUN_80031578's random seed. */
+  /** rand_range2's random seed. */
   random: 0x800609d8 | 0,
 };
 
@@ -62,19 +62,20 @@ export interface SoundWorld {
 }
 
 /**
- * A sound effect voice, 0x50 bytes at 8005F4EC + 0x50 n (n = the SPU voice), or the template the next sound starts
- * from (8005FC80). Offsets from the flags word (+4).
+ * A sound effect voice, 0x50 bytes at 8006C7D8 + 0x50 n (n = the SPU voice), or the template the next sound starts
+ * from (8006CF74). Offsets from the flags word (+4).
  */
 interface Voice {
-  /** sound_play's return value (slot +0, counter 8005F2E0). */
+  /** sound_play's return value (slot +0, counter 80060AE8). */
   handle: number;
   /**
    * +0: 1 stop now, 2 stop when the fades end, 4 the next volume / pitch / place is a fade target, 8 playing, 0x10
-   * waiting out its delay, 0x40 volume fade, 0x80 pitch fade, 0x200 follows its object, 0x400 reverb, 0x800 (mode,
-   * not read), 0x7000 the streamed sample's state, 0x8000 waiting for it, bits 16-21 the SPU voice.
+   * waiting out its delay, 0x40 volume fade, 0x80 pitch fade, bits 9-12 its reach (RANGE: 0 heard the same everywhere,
+   * else each step up carries twice as far), 0x2000 reverb, 0x4000 (debug text), 0x38000 the streamed sample's state,
+   * 0x40000 waiting for it, bits 19-24 the SPU voice.
    */
   flags: number;
-  /** +8 the object, +0xC the sample (an EID or entry word), +0x10 the sample to play next (sound_control 13). */
+  /** +8 the object (1 in the template: whoever plays it), +0xC the sample (an EID or entry word), +0x10 the sample to play next (sound_control 13). */
   obj: number;
   sample: number;
   next: number;
@@ -116,7 +117,7 @@ interface SpuVoice {
   length: number;
 }
 
-/** A music sequence's slot (8005FCD0 + 0x14 i): its volume now, and a crescendo / decrescendo in libsnd ticks. */
+/** A music sequence's slot (8006CFC8 + 0x14 i): its volume now, and a crescendo / decrescendo in libsnd ticks. */
 interface SeqSlot {
   volume: number;
   target: number;
@@ -126,12 +127,15 @@ interface SeqSlot {
 const s16 = (v: number) => (v << 16) >> 16;
 const u16 = (v: number) => v & 0xffff;
 
-/** music_init (80033D10): the first sound effect voice by level; the music plays on the voices below it. */
-function firstEffectVoice(level: number): number {
-  if ([2, 5, 6, 7, 8, 9, 0x10, 0x12, 0x19, 0x1a, 0x20, 0x26].includes(level)) return 0x12;
-  if (level === 0xf) return 0xc;
-  if ([0x17, 0x18, 0x1b].includes(level)) return 0x11;
-  return 0x10;
+/** music_init (80034B8C): the first sound effect voice; the music plays on the 16 below it, in every level. */
+const FIRST_EFFECT = 0x10;
+
+/** The bits of a voice's flags that hold its reach, and where they start. */
+const RANGE = 0x1e00, RANGE_AT = 9;
+
+/** FUN_80033000: how far a level's sounds carry unless the script says otherwise. */
+function levelRange(level: number): number {
+  return [5, 0xa, 0xd, 0xe, 0x11, 0x13, 0x14, 0x15, 0x17, 0x19, 0x1c, 0x1f, 0x20, 0x21, 0x25, 0x27].includes(level) ? 6 : 5;
 }
 
 /**
@@ -150,9 +154,9 @@ export class GameSound {
   private readonly world: SoundWorld;
   private readonly ram: Ram;
   private readonly post: (m: AudioMessage) => void;
-  private readonly level: number;
-  /** 8005F304: the first sound effect voice. */
-  private readonly first: number;
+  /** FUN_80033000's reach for this level. */
+  private readonly range: number;
+  private readonly first = FIRST_EFFECT;
   private voices: Voice[] = Array.from({ length: VOICES }, blank);
   private readonly template = blank();
   private readonly spu: SpuVoice[] = Array.from({ length: VOICES }, () => ({
@@ -161,32 +165,34 @@ export class GameSound {
   /** Sample lengths by EID, and which samples are streamed (SDIO). */
   private readonly lengths = new Map<number, number>();
   private readonly streamed = new Set<number>();
-  /** 8005F2E0: the last handle given. */
+  /** 80060AE8: the last handle given. */
   private handles = 0;
-  /** 8005F244: frames a fade takes (sound_control 6). */
+  /** 80060A00: frames a fade takes (sound_control 6). */
   private fadeFrames = 0;
-  /** 8005F2E8 / 8005F2EC: the sound effects' and the music's volume (0x3FFF = full); 8005F25C / 8005F258 the options. */
+  /** 80060AF0 / 80060AF2: the sound effects' and the music's volume (0x3FFF = full); 80060A18 / 80060A14 the options. */
   private effectsVolume = 0;
   private musicVolume = 0;
   private effectsOption = 0;
   private musicOption = 0;
 
   // ---- music ----
-  /** 8005F39C: 0 none, 1 to load, 2 loading, 3 playing, 4 fading out before the next. */
+  /** 80060B18: 0 none, 1 to load, 2 loading, 3 playing, 4 fading out before the next. */
   private musicState = 0;
-  /** 8005F2F4: the MIDI entry playing; 8005F2F8 its sequence count. */
+  /** 80060AF8: the MIDI entry playing; 80060AFC its sequence count. */
   private musicEid = NONE;
   private seqCount = 0;
-  /** 8005F3E0: the instruments (VAB) are open: the first music's, kept for the level. */
+  /** 80060B1C: the instruments (VAB) are open: the first music's, kept for the level. */
   private vab: { vh: Uint8Array; body: Uint8Array } | null = null;
-  /** 8005F3E4: a sequence set (SEP) is open. */
+  /** 80060B1E: a sequence set (SEP) is open. */
   private sepOpen = false;
-  /** 8005F260: frames waited before a load; 8005F250: frames left of the fade-out; 8005F254: the music asked for. */
+  /** 80060A1C: frames waited before a load; 80060A0C: frames left of the fade-out; 80060A10: the music asked for. */
   private loadWait = 0;
   private fadeWait = 0;
   private pending = 0;
-  /** 8005F308: Aku Aku's tune plays (0x3FFF) or not (0). */
+  /** 80060B08: Aku Aku's tune plays (0x3FFF) or not (0). */
   private aku = 0;
+  /** 8006E860: libsnd mixes the music in mono. */
+  private musicMono = false;
   private seqs: SeqSlot[] = [];
 
   /** Sound effects started, and the music entries loaded (for the tests). */
@@ -197,8 +203,7 @@ export class GameSound {
     this.world = world;
     this.ram = world.ram;
     this.post = post ?? (() => {});
-    this.level = level;
-    this.first = firstEffectVoice(level);
+    this.range = levelRange(level);
     const ram = this.ram;
     for (const e of world.nsf.entries.values()) {
       if ((e.type !== 12 && e.type !== 20) || !e.items[0]) continue;
@@ -207,13 +212,13 @@ export class GameSound {
       if (e.type === 20) this.streamed.add(eid);
     }
     this.post({ t: "reset" });
-    // Crash 2 never turns the SPU's reverb on (no write sets the control register's bit 7), though the voices keep
-    // flag 0x400
+    // Crash 3 never turns the SPU's reverb on (SpuSetReverb 80050554 is only called with 0), though the voices keep
+    // flag 0x2000
     this.post({ t: "reverb", preset: null, depth: 0 });
     for (const e of world.nsf.entries.values()) {
       if ((e.type === 12 || e.type === 20) && e.items[0]) this.post({ t: "sample", eid: e.eid >>> 0, data: e.items[0] });
     }
-    // sound_system_init (800324A8): no voice playing, the template reset, the effects' volume from the option, the
+    // sound_system_init (8003315C): no voice playing, the template reset, the effects' volume from the option, the
     // master volume full
     this.resetTemplate();
     this.effectsOption = ram.r32(SND.effectsOption);
@@ -222,21 +227,21 @@ export class GameSound {
     ram.w16(SND.masterStep, 0);
     this.post({ t: "master", volume: 0x7f });
     this.aku = 0;
-    // music_init (80033D10): the music's volume from the option, no music, the VAB and SEP closed
+    // music_init (80034B8C): the music's volume from the option, no music, the VAB and SEP closed
     this.musicOption = ram.r32(SND.musicOption);
     this.setMusicVolume(s16(Math.imul(this.musicOption, 0x3fff00) >> 16));
     this.musicEid = NONE;
     this.musicState = 0;
   }
 
-  /** nsf_close's ADIO and MIDI handlers (80032588, 80034394): everything stops. */
+  /** nsf_close's ADIO and MIDI handlers (80033238, 800351EC): everything stops. */
   close(): void {
     this.post({ t: "reset" });
   }
 
   // ---- sound effects ------------------------------------------------------------------------------------------------
 
-  /** FUN_800323AC: the template the next sound starts from. */
+  /** FUN_80033050: the template the next sound starts from. */
   private resetTemplate(): void {
     const t = this.template;
     t.next = NONE;
@@ -244,10 +249,10 @@ export class GameSound {
     t.priority = 0x80;
     t.volume = 0x3fff;
     t.pitch = 0x1000;
-    t.obj = 0;
+    t.obj = 1;
     t.delay = 0;
     t.view = [0, 0, 0];
-    t.flags = (t.flags & 0xffff0600) | 0x600;
+    t.flags = (t.flags & 0xfff82000 & ~RANGE) | (this.range << RANGE_AT) | 0x2000;
   }
 
   /** Sounds only run while the game updates (g_updateMask 0x1000), or for objects that run through a pause. */
@@ -271,36 +276,38 @@ export class GameSound {
   }
 
   /**
-   * sound_play (80032B7C, GOOL opcode 0x41): the sample the word at `refAddr` names, at `volume` (0x3FFF = full), for
-   * `obj`. The handle; 0 when sound is off or the game does not update; −1 with no voice or no sample.
+   * sound_play (80033864, GOOL opcode 0x41): the sample the word at `refAddr` names, at `volume` (0x3FFF = full), for
+   * `obj` or the object sound_control 5 gave. The handle; -99 when sound is off, the game does not update, or there is
+   * no voice or no sample.
    */
   play(obj: number, refAddr: number, volume: number): number {
-    if (this.ram.r32(SND.effectsOption) === 0 || !this.running(obj)) return 0;
-    const v = this.pickVoice();
-    if (v < 1) return -1;
+    const v = this.ram.r32(SND.effectsOption) === 0 || !this.running(obj) ? -1 : this.pickVoice();
     const t = this.template;
-    const address = this.lookUp(t, refAddr);
-    if (address === -14) return -1;
-    if (t.flags & 0x7000) t.flags |= 0x8000;
+    const address = v < 1 ? -14 : this.lookUp(t, refAddr);
+    if (address === -14) {
+      this.resetTemplate();
+      return -99;
+    }
+    if (t.flags & 0x38000) t.flags |= 0x40000;
     const s: Voice = { ...t, handle: this.voices[v].handle, view: [...t.view], world: [...t.world] };
     this.voices[v] = s;
     s.volume = s16((volume * this.effectsVolume) >> 14);
     if (s.flags & 0x40 && s.volumeFrames) s.volumeStep = Math.trunc((s16(s.volumeTarget) - s.volume) / s.volumeFrames);
-    s.obj = obj;
-    if (obj) {
-      s.world = this.position(obj);
+    if (s.obj === 1) s.obj = obj;
+    if (s.obj) {
+      s.world = this.position(s.obj);
       s.view = this.world.viewPoint(s.world);
     }
     this.resetTemplate();
-    s.flags = (s.flags & 0xffc0ffff) | ((v & 0x3f) << 16);
+    s.flags = (s.flags & 0xfe07ffff) | ((v & 0x3f) << 19);
     const hw = this.spu[v];
-    if (this.onScreen(s.obj)) {
+    if (this.onScreen(s.obj) || !(s.flags & RANGE)) {
       hw.left = hw.right = Math.max(0, Math.min(0x3fff, s.volume));
-      s.flags &= ~0x200;
-    } else [hw.left, hw.right] = this.pan(s.view, s.volume);
+      s.flags &= ~RANGE;
+    } else [hw.left, hw.right] = this.pan(s);
     hw.pitch = this.pitchRegister(s.pitch);
     hw.eid = address > 0 ? address : 0;
-    if (!(s.flags & 0x8010)) {
+    if (!(s.flags & 0x40010)) {
       this.keyOn(v);
       hw.fresh = true;
     }
@@ -311,13 +318,13 @@ export class GameSound {
   }
 
   /**
-   * FUN_80032A98: points `s` at the sample the word at `refAddr` names. A sample in SPU memory (ADIO): its address
-   * (here its EID); a streamed one (SDIO) or one not in the level: 0, the voice waiting (flags 0x9000); the null EID:
+   * FUN_80033760: points `s` at the sample the word at `refAddr` names. A sample in SPU memory (ADIO): its address
+   * (here its EID); a streamed one (SDIO) or one not in the level: 0, the voice waiting (flags 0x48000); the null EID:
    * −14.
    */
   private lookUp(s: Voice, refAddr: number): number {
     const word = this.ram.r32(refAddr);
-    s.flags &= ~0x7000;
+    s.flags &= ~0x38000;
     s.sample = word;
     const r = this.world.resolve(refAddr);
     if (r !== 0) {
@@ -325,28 +332,28 @@ export class GameSound {
       const eid = this.eidOf(this.ram.r32(refAddr));
       if (!this.streamed.has(eid)) return eid;
     }
-    s.flags = (s.flags & 0xffff8fff) | 0x9000;
+    s.flags = (s.flags & 0xfffc7fff) | 0x48000;
     return 0;
   }
 
   /** The same for a voice's next sample (sound_update), from the word itself. */
   private lookUpNext(s: Voice): number {
     const word = s.next;
-    s.flags &= ~0x7000;
+    s.flags &= ~0x38000;
     s.sample = word;
     if ((word >>> 0) === NONE) return -14;
     const eid = this.eidOf(word);
     if (this.lengths.has(eid) && !this.streamed.has(eid)) return eid;
-    s.flags = (s.flags & 0xffff8fff) | 0x9000;
+    s.flags = (s.flags & 0xfffc7fff) | 0x48000;
     return 0;
   }
 
-  /** The SPU pitch register for a voice's pitch (× 8006CD2C >> 12). */
+  /** The SPU pitch register for a voice's pitch (× 800690B4 >> 12). */
   private pitchRegister(pitch: number): number {
     return u16((u16(pitch) * this.ram.r32(SND.pitchScale)) >> 12);
   }
 
-  /** FUN_80031578(n): the game's random number below n. */
+  /** rand_range2(n): the game's random number below n. */
   randomBelow(n: number): number {
     const ram = this.ram;
     const seed = (Math.imul(ram.r32(SND.random), 0x41c64e6d) + 0x3039) >>> 0;
@@ -355,7 +362,7 @@ export class GameSound {
   }
 
   /**
-   * FUN_800328D4: a voice from the first effect voice up that is not playing; else the quietest of those with the
+   * FUN_8003359C: a voice from the first effect voice up that is not playing; else the quietest of those with the
    * lowest priority, when that is no higher than the new sound's (at the same priority, a voice louder than 0x7FF is
    * taken only half the time); else −1.
    */
@@ -385,7 +392,7 @@ export class GameSound {
     hw.fresh = false;
     hw.length = this.lengths.get(hw.eid) ?? 0;
     this.post({
-      t: "keyOn", voice: v, eid: hw.eid, pitch: hw.pitch, left: hw.left, right: hw.right, reverb: (s.flags & 0x400) !== 0,
+      t: "keyOn", voice: v, eid: hw.eid, pitch: hw.pitch, left: hw.left, right: hw.right, reverb: (s.flags & 0x2000) !== 0,
       tag: 0,
     });
   }
@@ -411,13 +418,14 @@ export class GameSound {
   }
 
   /**
-   * FUN_8003264C: volumes for a sound at camera-space point p. Full within 0x8000 (squared distance >> 13, in 1/32
-   * units) of a point 0x4B000 ahead of the camera; beyond, volume × 0x8000 / that, louder on the side it is on (unless
-   * the options set mono, 8006CBF4).
+   * FUN_8003328C: the volumes for a voice at its camera-space point. d is half the squared distance (FUN_8003AE90) to a
+   * point 0x4B000 ahead of the camera, in units of 1 << (its reach + 6). Full within 0x8000; beyond, volume x 0x8000 / d,
+   * louder on the side it is on (unless the options set mono, 80068F7C).
    */
-  private pan(p: number[], volume: number): [number, number] {
-    const x = Math.trunc(p[0] / 32), z = Math.trunc((p[2] - 0x4b000) / 32);
-    const d = Number(BigInt.asIntN(32, (BigInt(x) * BigInt(x) + BigInt(z) * BigInt(z)) >> 13n));
+  private pan(s: Voice): [number, number] {
+    const volume = s.volume, unit = ((s.flags & RANGE) >> RANGE_AT) + 6;
+    const x = s.view[0] >> unit, z = (s.view[2] - 0x4b000) >> unit;
+    const d = Math.floor((x * x + z * z) / 2) | 0;
     let left = volume, right = volume;
     if (d >= 0x8000) {
       const c = this.world.cos(this.world.atan2(z, x));
@@ -434,16 +442,17 @@ export class GameSound {
   }
 
   /**
-   * sound_control (80032F18, GOOL opcode 0x42). `target`: 0 the template (the next sound), −1 every sound of `obj`,
+   * sound_control (80033C54, GOOL opcode 0x42). `target`: 0 the template (the next sound), −1 every sound of `obj`,
    * else a handle. `op` bits 0-27: 0 volume, 1 pitch, 2 world place, 3 camera-space place, 4 times to play, 5
-   * object, 6 fade frames, 7 start delay, 8 / 9 follow the object or not, 10 / 11 voice modes, 12 priority, 13 the
-   * sample to play next (with no operand: whether there is one), 14 with 0x100: whether it has started; bit 31 stop,
-   * bit 30 stop when the fades end, bit 29 fade to the value. `at` is the operand's address (a place is 3 words
+   * object, 6 fade frames, 7 start delay, 8 its reach (0 the same everywhere and not following its object, 1 the
+   * level's own), 10 debug text, 11 reverb, 12 priority, 13 the sample to play next (with no operand: whether there is
+   * one), 14 with 0x100: whether it has started, else how open the mouth is (speech); bit 31 stop, bit 30 stop when the
+   * fades end, bit 29 fade to the value. `at` is the operand's address (a place is 3 words
    * there); `given` stands in for its value.
    */
   control(target: number, op: number, at: number, obj: number, given?: number): number {
     const ram = this.ram;
-    if (!this.running(obj)) return 0;
+    if (!this.running(obj) || target <= -99) return 0;
     const value = given ?? (at ? ram.r32(at) : 0);
     const kind = op & 0xfffffff;
     for (let v = this.first; v < VOICES; v++) {
@@ -461,12 +470,12 @@ export class GameSound {
       switch (kind) {
         case 0:
           if (s.flags & 4) {
-            s.volumeTarget = s16(value);
+            s.volumeTarget = s16(Math.imul(value, this.effectsVolume) >> 14);
             s.volumeFrames = this.fadeFrames;
             if (live && this.fadeFrames) s.volumeStep = Math.trunc((s16(s.volumeTarget) - s.volume) / this.fadeFrames);
             s.flags |= 0x40;
           } else {
-            s.volume = s16(value);
+            s.volume = s16(Math.imul(value, this.effectsVolume) >> 14);
             volume = live;
           }
           break;
@@ -502,21 +511,19 @@ export class GameSound {
           s.delay = s16(value);
           s.flags |= 0x10;
           break;
-        case 8: s.flags |= 0x200; break;
-        case 9: s.flags &= ~0x200; break;
-        case 10: s.flags = (s.flags & ~0x800) | ((value & 0x100) << 3); break;
-        case 11: s.flags = (s.flags & ~0x400) | ((value & 0x100) << 2); break;
+        case 8: s.flags = (s.flags & ~RANGE) | ((value === 1 ? this.range : value & 0xf) << RANGE_AT); break;
+        case 10: s.flags = (s.flags & ~0x4000) | ((value & 0x100) << 6); break;
+        case 11: s.flags = (s.flags & ~0x2000) | ((value & 0x100) << 5); break;
         case 12: s.priority = value & 0xff; break;
         case 13:
           if (!at && given === undefined) return (s.next >>> 0) !== NONE ? 1 : 0;
           s.next = value;
           break;
         case 14:
-          if ((at || given !== undefined) && value === 0x100) return (s.flags & 0x8010) === 0 ? 1 : 0;
-          break;
+          return value === 0x100 ? ((s.flags & 0x40010) === 0 ? 1 : 0) : this.mouth(s);
       }
       if (volume) {
-        [this.spu[v].left, this.spu[v].right] = this.pan(s.view, s.volume);
+        [this.spu[v].left, this.spu[v].right] = this.pan(s);
         this.sendVolume(v);
       }
       if (pitch) {
@@ -529,7 +536,20 @@ export class GameSound {
   }
 
   /**
-   * FUN_80032808 (from FUN_80019BBC, an object removed): its sounds fade over 60 frames, as sound_control(handle,
+   * sound_control 14 (800340A8): speech entries have a second item, the number of its 4-bit steps and the steps: how open
+   * the mouth is on each frame of the object's state (frames since it began, +0xDC less +0xE0, and 2 ahead).
+   */
+  private mouth(s: Voice): number {
+    const steps = this.world.nsf.entries.get(this.eidOf(s.sample) | 0)?.items[1];
+    if (!steps || !s.obj) return 0;
+    const n = (this.ram.r32(s.obj + 0xdc) - this.ram.r32(s.obj + 0xe0) + 2) | 0;
+    if (n < 0 || n >= new DataView(steps.buffer, steps.byteOffset).getInt32(0, true)) return 0;
+    const pair = steps[4 + (n >> 1)];
+    return n & 1 ? pair >> 4 : pair & 0xf;
+  }
+
+  /**
+   * FUN_800334D0 (from 8001A844, an object removed): its sounds fade over 60 frames, as sound_control(handle,
    * stop when the fades end, volume 0) does, and lose their object and priority.
    */
   release(obj: number): void {
@@ -544,7 +564,7 @@ export class GameSound {
     }
   }
 
-  /** FUN_80033448: the voice stops. */
+  /** FUN_800342B8: the voice stops. */
   private stop(v: number): void {
     this.keyOff(v);
     this.voices[v].flags &= ~8;
@@ -566,7 +586,7 @@ export class GameSound {
   }
 
   /**
-   * sound_update (800334A0), from frame_end: the options' volumes, the music, the master fade and the pause's, then
+   * sound_update (80034310), from frame_end: the options' volumes, the music, the master fade and the pause's, then
    * every sound effect voice: streamed samples, delays, repeats and the next sample, fades, following the object, and
    * the stops.
    */
@@ -616,7 +636,7 @@ export class GameSound {
           if (s.flags & 1 || (!busy && s.flags & 2)) this.stop(v);
           break;
         }
-        if (s.flags & 0x8000) break;
+        if (s.flags & 0x40000) break;
         if (s.flags & 0x10) {
           const d = s.delay;
           s.delay = s16(d - 1);
@@ -655,17 +675,17 @@ export class GameSound {
   }
 
   /**
-   * The streamed sample's states (flags 0x7000): 1 waits for the entry (FUN_800143C0), 2 for its page in SPU memory,
+   * The streamed sample's states (flags 0x38000): 1 waits for the entry (entry_ref_resident), 2 for its page in SPU memory,
    * 3 has it; then the key-on comes after at least a frame's delay. Every entry here is in memory, so states 1 and 2
    * go on at once (the page already there).
    */
   private streamState(v: number, s: Voice): "loop" | "fades" {
-    const state = (s.flags >> 12) & 7;
+    const state = (s.flags >> 15) & 7;
     if (state < 1 || state > 3) return "loop";
     const eid = this.eidOf(s.sample);
     if (state === 1 && !this.lengths.has(eid)) return "loop"; // not in the level: it waits for good
     this.spu[v].eid = eid;
-    s.flags &= 0xffff0fff;
+    s.flags &= 0xfff87fff;
     if (!(s.flags & 0x10) || s.delay === 0) {
       s.flags |= 0x10;
       s.delay = 1;
@@ -673,7 +693,7 @@ export class GameSound {
     return "loop";
   }
 
-  /** sound_update's fades and following for voice v (80033A00-80033BF8); returns whether a fade still runs. */
+  /** sound_update's fades and following for voice v (from 80034878); returns whether a fade still runs. */
   private fades(v: number, s: Voice, busy: boolean): boolean {
     const hw = this.spu[v];
     let volume = false;
@@ -683,7 +703,7 @@ export class GameSound {
       else busy = true;
       volume = true;
       if (this.onScreen(s.obj)) hw.left = hw.right = Math.max(0, Math.min(0x3fff, s.volume));
-      else [hw.left, hw.right] = this.pan(s.view, s.volume);
+      else [hw.left, hw.right] = this.pan(s);
     }
     if (s.flags & 0x80) {
       s.pitch = u16(s.pitch + s.pitchStep);
@@ -692,10 +712,10 @@ export class GameSound {
       hw.pitch = this.pitchRegister(s.pitch);
       this.sendPitch(v);
     }
-    if (s.flags & 0x200 && s.obj) {
+    if (s.flags & RANGE && s.obj) {
       s.world = this.position(s.obj);
       s.view = this.world.viewPoint(s.world);
-      [hw.left, hw.right] = this.pan(s.view, s.volume);
+      [hw.left, hw.right] = this.pan(s);
       volume = true;
     }
     if (volume) this.sendVolume(v);
@@ -704,13 +724,13 @@ export class GameSound {
 
   // ---- music --------------------------------------------------------------------------------------------------------
 
-  /** FUN_80034238 (from the camera's zone change, FUN_80020998, unless its flags have 4): the music may start. */
+  /** FUN_8003505C (from the camera's zone change, FUN_80021E60, unless its flags have 4): the music may start. */
   musicStart(): void {
     if (this.musicState === 0) this.musicState = 1;
   }
 
   /**
-   * music_update (80034254) with the word naming the current zone's music (zone header +0x2A4): when it names other
+   * music_update (80035078) with the word naming the current zone's music (zone header +0x2E4): when it names other
    * music than the one playing, the first sequence fades out over 30 ticks (unless Aku Aku's tune plays), then the
    * new music loads.
    */
@@ -731,12 +751,14 @@ export class GameSound {
         }
       }
       load = false;
+      const mono = this.ram.r32(SND.mono) !== 0; // SsSetMono 8005AA14 / SsSetStereo 8005AA28
+      if (mono !== this.musicMono) this.post({ t: "mono", on: (this.musicMono = mono) });
     }
     if (load && this.musicState > 0) this.musicLoad(refAddr);
   }
 
   /**
-   * music_load (80033EE0): after waiting 3 frames, closes the music playing and opens the one the word names (its
+   * music_load (80034D14): after waiting 3 frames, closes the music playing and opens the one the word names (its
    * MIDI entry: item 0 [u32 sequence count, the entry holding the VAB header as its item 1, 7 INST entries holding
    * the VAB body's parts], item 2 the SEP); the first music of the level opens the instruments, kept for the level.
    * Its sequences start at the music's volume (the first music) or fade in over 30 ticks; sequence 0 plays.
@@ -799,7 +821,7 @@ export class GameSound {
     const full = this.musicVolume >> 7;
     this.seqs = [];
     for (let seq = 0; seq < this.seqCount; seq++) {
-      // FUN_800343CC: the second sequence (Aku Aku's tune) starts at Aku Aku's volume
+      // FUN_80035224: the second sequence (Aku Aku's tune) starts at Aku Aku's volume
       const start = first ? full : 0;
       const volume = this.seqCount >= 2 && seq === 1 ? Math.min(0x7f, this.aku) : start;
       this.seqs[seq] = { volume, target: volume, ticks: 0 };
@@ -829,7 +851,7 @@ export class GameSound {
     });
   }
 
-  /** FUN_80033C84: the music's volume (from the option), on every sequence while music plays. */
+  /** FUN_80034B00: the music's volume (from the option), on every sequence while music plays. */
   private setMusicVolume(volume: number): void {
     this.musicVolume = volume;
     if (this.musicState !== 3) return;
@@ -841,7 +863,7 @@ export class GameSound {
   }
 
   /**
-   * Game command 6 (FUN_80033DE0, Aku Aku's mask at its strongest): value >> 8 = 3 pauses the level's music and plays
+   * Game command 6 (FUN_80034C1C, Aku Aku's mask at its strongest): value >> 8 = 3 pauses the level's music and plays
    * its second sequence once at full volume (when the options leave any sound on); anything else stops it and lets
    * the music go on.
    */

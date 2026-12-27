@@ -3,7 +3,7 @@
 //   node tools/dumpframes.ts <extracted folder> <output folder> <level hex id> [looks]
 // `looks`: which way the camera looked when the level before ended, right/left and away/toward (0 or 1 each).
 // Each frame is taken where the real one is: as the pad is read. The addresses are Crash 3's; keep them the same as in tools/duckstation/games.py. The output is game data.
-import { createWriteStream, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { EXE_NAME } from "../src/disc.ts";
 import { GameCamera, readZones } from "../src/gamecamera.ts";
@@ -51,14 +51,26 @@ carry.looks = looks.split(",").map((on) => ({ on: +on, next: +on, wait: 1, blend
 const game = open(hex, carry);
 const runtime = game.player.runtime, ram = runtime.ram;
 mkdirSync(out, { recursive: true });
-const file = createWriteStream(join(out, `${hex}.bin`));
+const file = openSync(join(out, `${hex}.bin`), "w");
 let frames = 0;
+/** Our sound effect voices, written where the game keeps them (8006C7D8), so that the recordings have them too. */
+const voices = () => {
+  const sound = runtime.sound as any, list = sound.voices;
+  for (let v = 0x10; v < 24; v++) {
+    const s = list[v], at = (0x8006c7d8 + 0x50 * v) | 0;
+    [s.handle, s.flags, 0, s.obj, sound.eidOf(s.sample) | 0, s.next].forEach((x, i) => ram.w32(at + 4 * i, x));
+    ram.w32(at + 0x1c, (s.repeat & 0xff) | ((s.priority & 0xff) << 8) | (s.volume << 16));
+    ram.w32(at + 0x20, (s.delay & 0xffff) | (s.pitch << 16));
+    s.view.forEach((x: number, i: number) => ram.w32(at + 0x24 + 4 * i, x));
+  }
+};
 const dump = () => {
   if (ram.r32(DEMO) !== 2) return;
+  voices();
   const pool = ram.r32(POOL_PTR), player = ram.r32(PLAYER_PTR);
   if (!frames++) {
     writeFileSync(join(out, `${hex}.first`), ram.bytes(BASE, 16 << 20));
-    file.write(Buffer.from(new Int32Array([pool, player]).buffer));
+    writeSync(file, new Int32Array([pool, player]));
   }
   const names = new Int32Array(POOL + 1);
   for (let i = 0; i <= POOL; i++) {
@@ -66,9 +78,9 @@ const dump = () => {
     if (ram.r32(o) && script < 0) names[i] = ram.r32(script + 4);
   }
   for (const part of [ram.bytes(GLOBALS, GLOBALS_SIZE), ram.bytes(pool, POOL * OBJ), ram.bytes(player, PLAYER)]) {
-    file.write(Buffer.from(part)); // a copy: the memory changes before the file is written
+    writeSync(file, part);
   }
-  file.write(Buffer.from(names.buffer));
+  writeSync(file, names);
 };
 const pad = runtime.demoPad.bind(runtime);
 runtime.demoPad = (...args) => {
@@ -79,4 +91,5 @@ for (let n = 0; n < 2000; n++) {
   if (game.player.levelChange()) break;
   step(game);
 }
-file.end(() => console.log(`${hex}: ${frames} frames`));
+closeSync(file);
+console.log(`${hex}: ${frames} frames`);

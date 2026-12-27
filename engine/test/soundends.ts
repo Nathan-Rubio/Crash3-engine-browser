@@ -2,8 +2,9 @@
 //   node test/soundends.ts <extracted folder>
 // Crash walks, jumps and spins in a few levels while every sound effect plays on an SPU of its own, with the page
 // running one, two or three game frames at a time (as it does when drawing falls behind) before the sound moves on.
-// A sound the game counts as over must have been heard to its last sample, and so must every spin (spn0A) no other
-// sound took the voice of.
+// A sound the game counts as over must have been heard to its last sample. The spin (spn0A) is cut on purpose: when Crash
+// stops turning, his script (WillC @f74) fades it out over 3 frames and stops it, as the recordings of the real game
+// show too. So a spin must be over, or have faded to nothing before it is stopped.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AudioHost, type AudioMessage } from "../src/audio/host.ts";
@@ -31,6 +32,7 @@ interface Effect {
   heard: number;
   length: number;
   end: "" | "over" | "stopped" | "taken";
+  volume: number;
 }
 
 /** Samples at 44100 Hz a sample entry plays for at a pitch, up to its end block; Infinity when it repeats. */
@@ -42,7 +44,7 @@ function duration(data: Uint8Array, pitch: number): number {
 }
 
 let problems = 0;
-for (const hex of ["1E", "12", "11"]) {
+for (const hex of ["1E", "12", "1B"]) {
   const base = join(dir, `S${hex[0]}`, `S00000${hex}`);
   const nsd = new Uint8Array(readFileSync(`${base}.NSD`));
   for (const burst of [1, 2, 3]) {
@@ -62,11 +64,12 @@ for (const hex of ["1E", "12", "11"]) {
         if (!data) return;
         if (e && !e.end) e.end = "taken";
         e?.host.handle(m); // the voice goes to the new sound (sampleless in the old one's SPU: it falls silent)
-        e = { name: entryName(m.eid), host: new AudioHost(), heard: 0, length: duration(data, m.pitch), end: "" };
+        e = { name: entryName(m.eid), host: new AudioHost(), heard: 0, length: duration(data, m.pitch), end: "", volume: Math.max(m.left, m.right) };
         e.host.handle({ t: "sample", eid: m.eid, data });
         onVoice.set(m.voice, e);
         effects.push(e);
       } else if (m.t === "set" && m.pitch !== undefined && e) e.length = Infinity; // its length is not a fixed one
+      else if (m.t === "set" && m.left !== undefined && e) e.volume = Math.max(m.left, m.right ?? 0);
       else if (m.t === "keyOff" && e && !e.end) e.end = "stopped";
       else if (m.t === "end" && e && !e.end) e.end = "over";
       e?.host.handle(m);
@@ -90,12 +93,14 @@ for (const hex of ["1E", "12", "11"]) {
     }
     const done = effects.filter((e) => e.end && e.length < Infinity);
     const over = done.filter((e) => e.end === "over");
-    const short = done.filter((e) => (e.end === "over" || (e.name === "spn0A" && e.end === "stopped")) && e.heard < e.length - 32);
-    const spins = over.filter((e) => e.name === "spn0A").length;
-    if (short.length || !spins) {
+    const short = over.filter((e) => e.heard < e.length - 32);
+    const spun = done.filter((e) => e.name === "spn0A" && e.end !== "taken");
+    const cut = spun.filter((e) => e.end === "stopped" && e.volume > 3);
+    const spins = spun.length;
+    if (short.length || cut.length || !spins) {
       problems++;
       const list = short.slice(0, 5).map((e) => `${e.name} ${Math.round(e.heard)} of ${Math.round(e.length)}`);
-      console.log(`PROBLEM ${hex}, ${burst} frames at a time: ${spins} spins over, ${short.length} sounds cut short: ${list.join(", ")}`);
+      console.log(`PROBLEM ${hex}, ${burst} frames at a time: ${spins} spins, ${cut.length} stopped while loud, ${short.length} sounds cut short: ${list.join(", ")}`);
     }
     console.log(`${hex}, ${burst} frames at a time: ${effects.length} sounds, ${over.length} played out (${spins} spins)`);
   }

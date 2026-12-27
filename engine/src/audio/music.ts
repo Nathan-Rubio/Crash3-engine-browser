@@ -253,6 +253,9 @@ export class Sequencer {
     t.reset();
   }
 
+  /** SsSetMono (8006E860): both sides as loud as the louder one, from the next change on. */
+  mono = false;
+
   /** SsSepSetVol (0 - 127 each). */
   setVolume(seq: number, left: number, right: number): void {
     const t = this.tracks[seq];
@@ -486,6 +489,7 @@ export class Sequencer {
       if (pan < 64) right = Math.trunc((right * pan) / 63);
       else left = Math.trunc((left * (127 - pan)) / 63);
     }
+    if (this.mono) left = right = Math.max(left, right);
     return [Math.trunc((left * left) / 0x3fff), Math.trunc((right * right) / 0x3fff)];
   }
 
