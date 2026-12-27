@@ -111,7 +111,7 @@ export class DrawLists {
   private readonly nsf: Nsf;
   private eid = 0;
   private lists: Uint16Array[] = [];
-  private filler: { list: Uint16Array; under: Uint16Array } | null = null;
+  private filler: { list: Uint16Array; under: Uint16Array; halves: Uint16Array } | null = null;
 
   constructor(nsf: Nsf) {
     this.nsf = nsf;
@@ -137,11 +137,14 @@ export class DrawLists {
    * half of a quad, the other half being listed. In a larger picture those are gaps of several lines that come and go
    * from point to point. These are the other halves of the quads listed in part, and the polygons (whole quads) that the
    * lists of the next few points on both sides name and this one does not.
+   *
+   * `halves`: only the first kind. They lie beside what is listed; the others can lie on it: Crash 3 has a coarse and a
+   * fine version of much far ground, and the lists change from one to the other along the path.
    */
-  under(eid: number, point: number): Uint16Array {
+  under(eid: number, point: number, halves = false): Uint16Array {
     const list = this.at(eid, point);
     if (!list) return new Uint16Array(0);
-    if (this.filler?.list === list) return this.filler.under;
+    if (this.filler?.list === list) return this.filler[halves ? "halves" : "under"];
     // a bit per half: kinds 1 and 2 are quad halves, 3 both, 0 a triangle
     const polygon = (id: number) => (id & 0xe7ff) | (id & 0x1800 ? 0x10000 : 0);
     const parts = (id: number) => (id >> 11) & 3 || 1;
@@ -149,12 +152,15 @@ export class DrawLists {
     for (const id of list) drawn.set(polygon(id), (drawn.get(polygon(id)) ?? 0) | parts(id));
     for (let i = point - NEAR_POINTS; i <= point + NEAR_POINTS; i++)
       for (const id of this.at(eid, i)!) near.add(polygon(id));
-    const under: number[] = [];
+    const under: number[] = [], beside: number[] = [];
     for (const p of near) {
       const rest = (p & 0x10000 ? 3 : 1) & ~(drawn.get(p) ?? 0);
-      if (rest) under.push((p & 0xe7ff) | (p & 0x10000 ? rest << 11 : 0));
+      if (!rest) continue;
+      const id = (p & 0xe7ff) | (p & 0x10000 ? rest << 11 : 0);
+      under.push(id);
+      if (drawn.has(p)) beside.push(id);
     }
-    this.filler = { list, under: Uint16Array.from(under) };
-    return this.filler.under;
+    this.filler = { list, under: Uint16Array.from(under), halves: Uint16Array.from(beside) };
+    return this.filler[halves ? "halves" : "under"];
   }
 }

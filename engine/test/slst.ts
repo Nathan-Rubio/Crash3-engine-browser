@@ -12,6 +12,7 @@ import { entryName, loadNsf } from "../src/nsf.ts";
 import { readZones } from "../src/gamecamera.ts";
 import { decodeScenery, oddPolygon, type Scenery } from "../src/scenery.ts";
 import { applyChanges, DrawLists, wholeList } from "../src/slst.ts";
+import { coveredIds, twinPolygons } from "../src/twins.ts";
 import { propertyInt } from "../src/entity.ts";
 
 const dir = process.argv[2];
@@ -20,7 +21,7 @@ if (!dir) {
   process.exit(2);
 }
 const files = readdirSync(dir, { recursive: true }).map(String).filter((f) => /S0*[0-9A-F]+\.NSF$/i.test(f)).sort((a, b) => a.slice(-6).localeCompare(b.slice(-6)));
-let zeros = 0, added = 0;
+let zeros = 0, added = 0, both = 0;
 let problems = 0, paths = 0, points = 0, ids = 0, share = 0;
 const kinds = [0, 0, 0, 0];
 const bad = (what: string) => {
@@ -29,11 +30,11 @@ const bad = (what: string) => {
 for (const f of files) {
   const nsf = loadNsf(new Uint8Array(readFileSync(join(dir, f))));
   const id = f.slice(-6, -4);
-  const worlds = new Map<number, { s: Scenery; tris: number; odd: boolean[] }>();
+  const worlds = new Map<number, { s: Scenery; tris: number; odd: boolean[]; twins: Map<number, number[]> }>();
   for (const e of nsf.entries.values()) {
     if (e.type !== 3) continue;
     const s = decodeScenery(e.items);
-    worlds.set(e.eid, { s, tris: s.polys.filter((p) => p.verts.length === 3).length, odd: s.polys.map((p) => oddPolygon(s, p)) });
+    worlds.set(e.eid, { s, tris: s.polys.filter((p) => p.verts.length === 3).length, odd: s.polys.map((p) => oddPolygon(s, p)), twins: s.sky ? new Map() : twinPolygons(s) });
   }
   for (const zone of readZones(nsf).values()) {
     if (!zone.worlds.length) continue;
@@ -77,6 +78,19 @@ for (const f of files) {
         const drawn = new Map<number, number>();
         for (const v of lists.at(eid, i)!) drawn.set(polygon(v), (drawn.get(polygon(v)) ?? 0) | parts(v));
         const under = lists.under(eid, i);
+        // the halves are what is left of quads listed in part, and nothing else
+        const halves = lists.under(eid, i, true);
+        if (halves.some((v) => !under.includes(v) || !drawn.has(polygon(v)))) said.push(`point ${i}: a half beside nothing listed`);
+        // what is covered has another listed polygon in its place
+        zw.forEach((w, k) => {
+          const covered = w ? coveredIds(lists.at(eid, i)!, k, w.tris, w.twins) : [];
+          both += covered.length;
+          for (const v of covered) {
+            const poly = (v & 0x7ff) + (v & 0x1800 ? w!.tris : 0);
+            const top = w!.twins.get(poly)!.some((t) => drawn.has((k << 13) | (t < w!.tris ? t : (t - w!.tris) | 0x10000)));
+            if (!top) said.push(`point ${i}: ${v.toString(16)} is covered by nothing`);
+          }
+        });
         added += under.length;
         for (const v of under) {
           const w = zw[v >> 13], poly = (v & 0x7ff) + (v & 0x1800 ? w?.tris ?? 0 : 0);
@@ -97,6 +111,6 @@ for (const f of files) {
 }
 console.log(`${paths} paths, ${points} points, ${Math.round(ids / points)} ids a list, ${Math.round((100 * share) / points)}% of the zone's polygons on average`);
 console.log(`triangles ${kinds[0]}, quad halves ${kinds[1]} and ${kinds[2]}, whole quads ${kinds[3]}; id 0 repeated ${zeros} times`);
-console.log(`${Math.round(added / points)} polygons added in the gaps a point`);
+console.log(`${Math.round(added / points)} polygons added in the gaps a point; ${both} times a listed polygon is under another in the same place`);
 console.log(problems ? `${problems} problems` : "no problems");
 process.exit(problems ? 1 : 0);

@@ -271,6 +271,15 @@ counts are over all 2634 paths of the disc.
   the plain background colour showed. Domes are in 03 0A 0B 0C 0E 0F 11 12 1B 1C 1D 24 28 2A. frame_end's background (80016634,
   properties 0x1FA and 0x1F9) is Crash 2's.
 - Property 0x27F also is a mask of the zone's worlds to set up at each point (80065DD4); not used here, the draw lists name the polygons.
+- **Two versions of far ground** (2026-12-27; `twins.ts`). Much ground is in a world twice, in the same place: 0B's path
+  has one wide quad a row (3B0B) and also five quads and a triangle (3B0C, 3B0E, 3B0F, 3B12, 3B16, 2165), with other colours. The draw
+  lists change from one to the other along the camera's path and name both at the points between (in 0C, 10 and 0A at about half to three
+  quarters of the points). world_render walks the list from its end, and by default (80041550) links each polygon before the
+  last one: of two in one place the one later in the list shows. The depth buffer showed patches of both, which flickered.
+  Now what a later twin covers is drawn a little behind it (`coveredIds`, polygon offset).
+  The gap filler kept from Crash 2 (`slst.ts` under) did the same more often: it took the other version from the lists
+  of the next points and drew it by depth. Only the other halves of listed quads are drawn by depth now; the rest stays
+  behind everything listed. 38 lists read from the real game in 0B are the same as ours, id for id.
 - Ordering-table slot = 1904 - mean depth / 32 (world units) for the world (80041744), models (8003CB24) and sprites
   (8003D5D8); Crash 2 used the sum of the three depths. Text still does (800192F8), from 0x800 - H / 2.
 - Distance table 8005D350 (Crash 2's bytes), index (mean depth >> 5) >> property 0x307 (800676E0, 6 without it; it is 6 on
@@ -472,6 +481,10 @@ The camera tests still stop at the grid paths (0D, 19, 1F, 21, 27).
   kind 5 (8003FC18): flat 0x204088, the pixel 0x1111, so four texels of palette entry 1. The picture in the file (a grey ramp) is only a
   placeholder. The shadow objects are at 800690C4 and 800691E0, the owners' draw records at 80060A98 / 80060A9C. The table 8005C230
   is the flash setup by emitter kind (record word 10).
+  In DuckStation the shadow lies a little to the right and nearer the camera than ours. The sprite's corners and the silhouette's
+  triangles in its memory agree with ours: that is the PS1's texture mapping without perspective, not a fault.
+- **Crash's yo-yo** (idle animation, PartC state 43): the string is 16 lines of opcode 0x51 at Crash's own slot + depth, all
+  nearer than his body. The real game shows every one of them over him too (checked in DuckStation, 0B, about 1300 frames idle).
 - **Tests:** pass: camera collide collision death fade gool leftovers levelchange levels music objects pause physics flight race scenery slst
   spawns streams surface touch turned waves card demo. `sound` and `soundends` too since the sound code was
   ported (section "Sound"). Fail: `effects` (title without stars in the test), `entities` (a camera item in 0D). Written for Crash 2's levels and not moved over:

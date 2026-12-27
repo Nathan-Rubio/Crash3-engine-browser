@@ -1,5 +1,6 @@
 // Crash 2 worlds (src/scenery.ts) as one GPU vertex buffer plus a table the vertex shader reads, so that animated and
 // distance-picked textures (80042548 / 80042818) are chosen on the GPU every frame from the game timer and depth.
+import { twinPolygons } from "./twins.ts";
 import { oddPolygon, reachableRecords, type Scenery } from "./scenery.ts";
 
 /**
@@ -32,6 +33,8 @@ export interface WorldMesh {
   triangles?: number;
   /** Worlds: 1 for each polygon with a vertex the 0x200 renderer's waves move (y bit 2). */
   waved?: Uint8Array;
+  /** Worlds: the polygons in the same place as others (twins.ts). */
+  twins?: Map<number, number[]>;
   /** Object meshes: each of the game's polygons, in the order its emitters add them (see PrimitiveList). */
   primitives?: PrimitiveList;
 }
@@ -137,5 +140,5 @@ export function buildWorldMesh(worlds: Scenery[], layers: Map<number, number>): 
   const triangles = worlds[0]?.polys.filter((p) => p.verts.length === 3).length ?? 0;
   const first = worlds[0];
   const waved = Uint8Array.from(first?.polys ?? [], (p) => Number(p.verts.some((k) => first.vertexFlags[k] & 1)));
-  return { data, groups, table, polygons, skipped, missingPages, pieces, triangles, waved };
+  return { data, groups, table, polygons, skipped, missingPages, pieces, triangles, waved, twins: first && !first.sky ? twinPolygons(first) : new Map() };
 }

@@ -17,6 +17,7 @@ import { PAD, type Player, shrunkProjection } from "./player.ts";
 import { G, type LevelCarry } from "./gool/runtime.ts";
 import { FAR_KIND, SCREEN_DEPTH, forcedBlend, objectMesh, type ObjectDraw } from "./objmesh.ts";
 import { listedTriangles, type DrawLists } from "./slst.ts";
+import { coveredIds } from "./twins.ts";
 import type { ParticleField } from "./effects.ts";
 import type { Ram } from "./ram.ts";
 import { drawShadow, shadowPairs } from "./shadow.ts";
@@ -451,6 +452,7 @@ interface Gpu {
   pieces?: Int32Array;
   triangles?: number;
   waved?: Uint8Array;
+  twins?: WorldMesh["twins"];
   /**
    * A world's triangles in the game's current draw list: the vertex indices, by group; and that list. `waves`: without
    * the polygons drawWaves draws.
@@ -458,8 +460,13 @@ interface Gpu {
   listed?: Listed;
   /** The same for what goes under that list's gaps (slst.ts `under`). */
   under?: Listed;
+  /** Those of `under` that are other halves of listed quads. */
+  halves?: Listed;
+  /** What the list covers with another polygon in the same place (twins.ts), not in `listed`. */
+  covered?: Listed;
 }
 
+type Kept = "listed" | "under" | "halves" | "covered";
 interface Listed { buffer: WebGLBuffer; groups: WorldMesh["groups"]; list: Uint16Array; world: number }
 
 /** The depth whose polygons go in ordering-table slot `slot` (1904 − the mean depth / 32; Crash 3 80041744, 8003CB24), within the view's planes. */
@@ -683,7 +690,7 @@ export class WorldView {
     gl.bufferData(gl.ARRAY_BUFFER, mesh.data, gl.STATIC_DRAW);
     const table = this.texture(gl.TEXTURE_2D);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, 1024, mesh.table.length / 1024, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, mesh.table);
-    return { vao, buffer, table, groups: mesh.groups, primitives: mesh.primitives, pieces: mesh.pieces, triangles: mesh.triangles, waved: mesh.waved };
+    return { vao, buffer, table, groups: mesh.groups, primitives: mesh.primitives, pieces: mesh.pieces, triangles: mesh.triangles, waved: mesh.waved, twins: mesh.twins };
   }
 
   /** An empty vertex buffer in the world mesh's layout. */
@@ -952,11 +959,18 @@ export class WorldView {
    * Keeps a world to the polygons of the game's draw list (slst.ts), as world_render does; the depth buffer still
    * orders them. `world`: its place in the zone's world records. `as`: the game's list, or what goes under its gaps.
    */
-  private keepListed(mesh: Gpu, list: Uint16Array, world: number, as: "listed" | "under" = "listed"): void {
+  private keepListed(mesh: Gpu, list: Uint16Array, world: number, as: Kept = "listed"): void {
     const kept = mesh[as];
     if (!mesh.pieces || (kept?.list === list && kept.world === world)) return;
     const gl = this.gl;
-    const firsts = listedTriangles(list, world, mesh.pieces, mesh.triangles ?? 0);
+    const triangles = mesh.triangles ?? 0;
+    let ids = list;
+    if (mesh.twins?.size && (as === "listed" || as === "covered")) {
+      const covered = coveredIds(list, world, triangles, mesh.twins);
+      if (as === "covered") ids = covered;
+      else if (covered.length) ids = list.filter((id) => !covered.includes(id));
+    } else if (as === "covered") ids = new Uint16Array(0);
+    const firsts = listedTriangles(ids, world, mesh.pieces, triangles);
     const buffer = kept?.buffer ?? gl.createBuffer()!;
     gl.bindVertexArray(mesh.vao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer);
@@ -971,11 +985,11 @@ export class WorldView {
   }
 
   /**
-   * `listed`: only the triangles keepListed kept, or those under them. `part`: only the solid texels, or only the see-through ones. The
+   * `listed`: only the triangles keepListed kept, or those under them. `part`: only the solid or the see-through texels. The
    * see-through texels do not write depth, so whatever is solid behind them has to be in the picture first.
    */
-  private draw(mesh: Gpu, matrix: Float32Array, listed: boolean | "under" = false, part: "both" | "solid" | "blended" = "both"): void {
-    const kept = listed === "under" ? mesh.under! : listed ? mesh.listed! : null;
+  private draw(mesh: Gpu, matrix: Float32Array, listed: boolean | Kept = false, part: "both" | "solid" | "blended" = "both"): void {
+    const kept = typeof listed === "string" ? mesh[listed]! : listed ? mesh.listed! : null;
     if (part === "blended" && [0, 1, 2, 4].every((g) => !(kept ?? mesh).groups[g][1])) return;
     const gl = this.gl;
     const u = this.uniforms;
@@ -1508,7 +1522,10 @@ export class WorldView {
     if (list) zone!.worlds.forEach((eid, i) => {
       const w = this.worlds.get(eid);
       if (w) this.keepListed(w, list, i);
-      if (w && !w.sky) this.keepListed(w, this.lists!.under(place.eid, place.point), i, "under");
+      if (!w || w.sky) return;
+      this.keepListed(w, list, i, "covered");
+      this.keepListed(w, this.lists!.under(place.eid, place.point), i, "under");
+      this.keepListed(w, this.lists!.under(place.eid, place.point, true), i, "halves");
     });
     const skies = shown.filter((w) => w.sky);
     // skies have no zone offset: the 0x800004 renderer measures their vertices as they are (zone_worlds_resolve)
@@ -1534,12 +1551,13 @@ export class WorldView {
     const draws = this.objectsShown ? (this.player?.draws() ?? []) : [];
     const under = (beyond: number, part: "solid" | "blended") => {
       gl.uniform1f(u.uBeyond, beyond);
-      for (const world of shown) if (!world.sky) this.draw(world, matrix, "under", part);
+      for (const world of shown) if (!world.sky) this.draw(world, matrix, beyond ? "halves" : "under", part);
       gl.uniform1f(u.uBeyond, 0);
     };
     // what the list leaves out for the game's smaller picture (slst.ts `under`), under everything listed: only its gaps
-    // show it. Once more by depth if it is far away, for gaps in front of something listed; not if it is near, where the
-    // game leaves out what would stand in the camera's way
+    // show it. The quads' other halves once more by depth if they are far away, for gaps in front of something listed;
+    // not if near, where the game leaves out what would stand in the camera's way. The rest never by depth: it can be
+    // the other version of listed ground, in the same place (the far path of 0B flickered between the two)
     if (listed) {
       gl.depthRange(0.5, 0.75);
       under(0, "solid");
@@ -1554,11 +1572,21 @@ export class WorldView {
     // everything solid first, then what shows through, as the game's far-to-near order comes out: a portal's rings
     // blend over the solid disc behind them, water over what is under it
     for (const world of shown) if (!world.sky) this.draw(world, matrix, listed, "solid");
+    // of two polygons in one place the one later in the list shows (80041550); the other goes a little behind it
+    const covered = (part: "solid" | "blended") => {
+      if (!listed) return;
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(1, 16);
+      for (const world of shown) if (!world.sky && world.covered!.groups.some(([, n]) => n)) this.draw(world, matrix, "covered", part);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+    };
+    covered("solid");
     if (surface) this.drawSurface(surface.filter((d) => d.pass === "opaque"), matrix);
     const ground = this.effects ? this.player?.ground : null;
     if (ground) this.drawGround(ground, matrix, shown, list ?? null, zone?.worlds ?? []);
     let crash = false;
     if (!ordered) crash = this.drawObjects(matrix, draws, "solid");
+    covered("blended");
     for (const world of shown) if (!world.sky) this.draw(world, matrix, listed, "blended");
     if (listed) under(FAR_GAPS, "blended");
     if (surface) this.drawSurface(surface.filter((d) => d.pass !== "opaque"), matrix);
