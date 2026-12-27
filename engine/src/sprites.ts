@@ -244,7 +244,7 @@ function cString(ram: Ram, a: number): string {
   return s;
 }
 
-const GLYPH = 400; // FUN_8001B83C: a glyph's quad size unless ~sx / ~sy say otherwise
+const GLYPH = 400; // text_layout (Crash 3 8001C3F8): a glyph's quad size unless ~sx / ~sy say otherwise
 
 /**
  * Text (FUN_8001BD84, from gool_object_render for animation kind 4): the frame picks the record's string, sprintf'd
@@ -282,7 +282,10 @@ function textDraws(ram: Ram, obj: number, rec: number, frame: number, shift: num
   const tints = Array.from({ length: 12 }, (_, i) => ram.s16(obj + 0x28 + 2 * i));
   const boxed = (flags & 0x4000000) !== 0;
 
-  /** FUN_8001B83C: lays the string out from x = x0; with `quads`, adds the glyphs; returns the right edge. */
+  /**
+   * text_layout (Crash 3 8001C3F8): lays the string out from x = x0; with `quads`, adds the glyphs; returns the right
+   * edge. New in Crash 3: the pen moves on by the glyph's advance times its width / 400.
+   */
   const layout = (x0: number, quads: FlatQuad[] | null, box: number[] | null): number => {
     let x = x0, y = 0, right = 0, tinted = true, i = 0;
     const at = (k: number) => (k < s.length ? s.charCodeAt(k) : 0);
@@ -291,8 +294,9 @@ function textDraws(ram: Ram, obj: number, rec: number, frame: number, shift: num
       while (at(j) && at(j) !== 0x7e) j++;
       return [parseInt(s.slice(from, j), 10) || 0, j + 1];
     };
+    // ~sx and ~sy last until the next one (Crash 2: for one glyph)
+    let [w, h] = [GLYPH, GLYPH];
     while (at(i)) {
-      let [w, h] = [GLYPH, GLYPH];
       let done = false;
       while (at(i) === 0x7e) {
         const k = at(i + 1);
@@ -300,7 +304,7 @@ function textDraws(ram: Ram, obj: number, rec: number, frame: number, shift: num
           const v = ram.r32(sp - (at(i + 2) - 0x2e) * 4);
           i += v === 1 ? 4 : 3;
           if (!at(i)) done = true;
-        } else if (k === 0x73) { // ~sxN~ / ~syN~: this glyph's size (any letter but x is y)
+        } else if (k === 0x73) { // ~sxN~ / ~syN~: the glyphs' size (any letter but x is y)
           const [n, next] = number(i + 3);
           if (at(i + 2) === 0x78) w = n;
           else h = n;
@@ -357,7 +361,7 @@ function textDraws(ram: Ram, obj: number, rec: number, frame: number, shift: num
               : [word, word, word, word].map((v) => v & 0xffffff);
             quads.push({ corners: [x, top, x1, top, x, bottom, x1, bottom], colors, code: (word >>> 24) | 0x3c, texture: textureAt(ram, g + 4), flash: false });
           }
-          x += up(ram.s16(g + 0x10));
+          x += Math.trunc((up(ram.s16(g + 0x10)) * w) / GLYPH);
         }
       }
       i++;

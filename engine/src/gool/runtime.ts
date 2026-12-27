@@ -2365,7 +2365,7 @@ export class GoolRuntime {
     if (((d < 0 ? -d : d) - turn) <= 0) return target;
     return (d >= 0 ? cur + turn : cur - turn) & 0xfff;
   }
-  /** FUN_80036FAC: pad test (pad records at 80069944 are written by the input code, not ported yet). */
+  /** gool_pad_test 800356B8; the direction table 8005BF00 has 16 bytes per D-pad combination (12 in Crash 2). */
   private pad(w: number, pad: number): number {
     const ram = this.ram;
     const p = G.padState + pad * 0x50;
@@ -2377,7 +2377,7 @@ export class GoolRuntime {
     else if (kind === 3) hit = w & 0xfff & (held | wc);
     if (hit === 0) return (w >>> 20) & 1;
     const dir = (w >>> 16) & 0xf;
-    const dirOf = (v: number) => ram.r32(G.padDirections + ((v & 0xf000) >>> 12) * 0xc);
+    const dirOf = (v: number) => ram.r32(G.padDirections + ((v & 0xf000) >>> 12) * 0x10);
     const bit = (v: number) => (dir === 9 ? v & 0x1000 : dir === 10 ? v & 0x2000 : dir === 11 ? v & 0x4000 : dir === 12 ? v & 0x8000 : -1);
     const dk = (w >>> 14) & 3;
     let r = hit;

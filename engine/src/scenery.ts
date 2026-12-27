@@ -10,7 +10,7 @@ import { view } from "./nsf.ts";
 export interface Scenery {
   /** Header +0, +4, +8: where vertex (0, 0, 0) is, in world units (positions x.8 >> 8). */
   origin: [number, number, number];
-  /** Header +0xC = 1: a sky dome, drawn around the camera (FUN_80018290 gives it origin 0 in camera space). */
+  /** Header +0xC = 1: a sky dome, drawn around the camera: 80018EBC takes its origin as it is, in camera space (Crash 2: 0). */
   sky: boolean;
   /**
    * x, y, z per vertex, relative to the origin (the low 4 bits of each are masked off, as the renderer does). Unsigned:

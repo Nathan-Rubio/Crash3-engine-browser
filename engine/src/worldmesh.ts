@@ -48,8 +48,8 @@ export interface PrimitiveList {
 }
 
 /**
- * `layers`: TPAG EID -> layer of the page texture. Sky worlds get positions relative to their origin (drawn around the
- * camera); others get origin + vertex, in world units (positions x.8 >> 8).
+ * `layers`: TPAG EID -> layer of the page texture. Positions are origin + vertex, in world units (positions x.8 >> 8);
+ * a sky dome's are around the camera, its origin putting the camera at its middle (80018EBC; Crash 2 gave it origin 0).
  */
 export function buildWorldMesh(worlds: Scenery[], layers: Map<number, number>): WorldMesh {
   type Item = { world: number; base: number; poly: number; tri: number[] };
@@ -107,7 +107,7 @@ export function buildWorldMesh(worlds: Scenery[], layers: Map<number, number>): 
       const s = worlds[world];
       const p = s.polys[poly];
       if (!world) pieces[2 * poly + Number(tri[0] === 1)] = v;
-      const origin = s.sky ? [0, 0, 0] : s.origin;
+      const origin = s.origin;
       // the depth the game picks the distance from: the three vertices it projected last (A B C for a triangle,
       // B C D for a quad), averaged (its table index is the sum of their screen depths >> 11)
       const last = p.verts.length === 4 ? p.verts.slice(1) : p.verts;

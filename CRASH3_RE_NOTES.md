@@ -266,6 +266,11 @@ counts are over all 2634 paths of the disc.
 - The WGEO entry is Crash 2's, but **vertex offsets are unsigned** (80041140-80041170 shift them right by 2 without
   sign) and everything is in quarters of a world unit's scale (origins 80018EBC, `>> 2`; camera `>> 10`). A world can so be
   65,536 units wide. Read as signed, they gave the stray triangles of 1B.
+- **Sky domes keep their origin** (header +0xC = 1; 80018EBC): the camera is at its middle, so the vertices, unsigned, are
+  brought back around the camera by an origin such as -7616, -7616, -7616. Crash 2 took 0; with that the dome hung to one side and
+  the plain background colour showed. Domes are in 03 0A 0B 0C 0E 0F 11 12 1B 1C 1D 24 28 2A. frame_end's background (80016634,
+  properties 0x1FA and 0x1F9) is Crash 2's.
+- Property 0x27F also is a mask of the zone's worlds to set up at each point (80065DD4); not used here, the draw lists name the polygons.
 - Ordering-table slot = 1904 - mean depth / 32 (world units) for the world (80041744), models (8003CB24) and sprites
   (8003D5D8); Crash 2 used the sum of the three depths. Text still does (800192F8), from 0x800 - H / 2.
 - Distance table 8005D350 (Crash 2's bytes), index (mean depth >> 5) >> property 0x307 (800676E0, 6 without it; it is 6 on
@@ -504,6 +509,14 @@ from level to level (section "Sound") removed more than half of them, and most o
 Harmless: DispC +0x64, the vibration words g[112] and g[113].
 
 Not covered: the music, the picture itself, and all that the demos don't show (bosses, motorbikes, the tiger, menus).
+
+## Menus: directions and text (2026-12-26, `gool/runtime.ts` pad, `sprites.ts`)
+
+- gool_pad_test 800356B8 compares directions through the table 8005BF00, 16 bytes per D-pad combination (12 in Crash 2). Read with 12,
+  most directions came out wrong in the pause and load/save menus (up and down as bits, 9 and 11, did work).
+- text_layout 8001C3F8: ~sx / ~sy sizes last until the next one (Crash 2: one glyph), and the pen moves on by the glyph's advance x
+  width / 400. Without it the menus' left arrow covered the first letter ("~sx800~<~sx400~STEREO~sx800~>").
+- Not checked: the picture shown for an empty save slot.
 
 ## Sound (2026-12-26, `audio/gamesound.ts`, `tools/duckstation/sounds.py`)
 
