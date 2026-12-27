@@ -1,4 +1,4 @@
-// The levels on foot, swimming and riding, played from their start to the exit portal, and the five boss fights, won:
+// The levels on foot, swimming, riding and on the jet ski, played from their start to the exit portal, and the five boss fights, won:
 //   node test/playthrough.ts <extracted folder> [level hex ids...]
 // plays.json holds the pad for every frame (pad word * frames), found by tools/autopilot.ts and, for the
 // bosses (03 to 07), tools/bossfight.ts. Each level must ask for the next one (2 the warp room, 3A the scene before it,

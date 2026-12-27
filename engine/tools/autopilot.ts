@@ -3,18 +3,20 @@
 // It saves the whole engine at places it reaches, goes back to one of them (mostly near the exit), presses random buttons
 // for a while, and keeps the new places that are nearer to the exit along the zones' camera paths. The result is a list
 // of pad words, one a frame, which test/playthrough.ts plays again. Works for the levels with an exit portal (WEfOC
-// subtype 8) that is reached along camera paths: on foot, swimming, riding. Options, for levels where it gets stuck:
+// subtype 8): on foot, swimming and riding along the camera paths; on the jet ski along the shortest way through the
+// sea's wall map (seachart.ts), first to the ! crate where nitro crates close the exit (21 and 27). Options, for levels where it gets stuck:
 //   exit=1       the second nearest exit (1C: the nearest one is behind crates that cannot be passed)
 //   pen=N        how much a place loses for each try from it (default 60; 200 to 600 leaves dead ends sooner)
 //   death=N      the same for each try that died
 //   ride=N       how much riding an animal is worth (26 needs the baby dinosaur)
-//   doomed=a,b   player states that count as dead (18: 65,67,69, caught by the flood)
+//   doomed=a,b   player states that count as dead (18: 65,67,69, caught by the flood; on the jet ski 64, blown up)
 //   phase=N      places also differ by the game's timer, in steps of N frames, 6 of them (18: 50, the flood's 300)
 //   wait=N       at places where he can wait N frames, also keeps the moments of that wait (18: 300)
 //   speed=N      what a frame of the flood's cycle is worth (18: 60); fast=1 more slide jumps
 //   start=file cut=N   goes on from the first N frames of a recording
 // The same seed does not find the same run twice: it depends on the time the computer gives it.
 import { readFileSync, writeFileSync } from "node:fs";
+import { sailing } from "./seachart.ts";
 import { E, G, open } from "./savestate.ts";
 
 const words = process.argv.slice(2);
@@ -58,8 +60,42 @@ const FREE = !byPath.get(camera.path)?.length; // the open sea: straight to the 
 const goal: any = FREE ? { e: exits[0], n: null } : reach();
 const me = () => ram.r32(G.player);
 const pos = () => { const p = me(); return [0x60, 0x64, 0x68].map((o) => ram.r32(p + o) / 256); };
+// the jet ski: how far it still has to sail, and the way there
+type Chart = ReturnType<typeof sailing>;
+const crate = L.ents.find((e: any) => e.type === 0x22 && e.sub === 24); // breaking it sets bit 1 of g[139]
+const closed = crate && L.ents.filter((e: any) => e.type === 0x22 && e.sub === 18 && Math.hypot(e.pos[0] - exits[0].pos[0], e.pos[2] - exits[0].pos[2]) < 4000).length >= 3;
+let toExit: Chart, toCrate: Chart, after = 0;
+let chart: Chart, target: any;
+/** Picks the chart for where he is in the level; returns what comes after its target. */
+const leg = () => {
+  if (!toExit) {
+    toExit = sailing(ram, exits[0].pos);
+    if (closed) {
+      toCrate = sailing(ram, crate!.pos);
+      after = 50000 + Math.min(toExit.dist[((crate!.pos[2] >> 10) << 8) + (crate!.pos[0] >> 10)], 3e6);
+    }
+  }
+  const first = closed && !(ram.r32((0x80068ef8 + 4 * 139) | 0) & 2);
+  chart = first ? toCrate : toExit;
+  target = first ? crate : exits[0];
+  return first ? after : 0;
+};
+const square = () => ((pos()[2] >> 10) << 8) + (pos()[0] >> 10);
+const middle = (c: number) => [((c & 255) + 0.5) * 1024 - pos()[0], ((c >> 8) + 0.5) * 1024 - pos()[2]];
+const sail = () => {
+  const rest = leg(), p = pos();
+  if (chart.dist[square()] < 5000) return rest + Math.hypot(p[0] - target.pos[0], p[2] - target.pos[2]);
+  const c = chart.ahead(square(), 1);
+  return chart.dist[c] === Infinity ? 9e6 : rest + chart.dist[c] + Math.hypot(...middle(c));
+};
+const steer = () => {
+  leg();
+  const p = pos(), [x, z] = chart.dist[square()] < 5000 ? [target.pos[0] - p[0], target.pos[2] - p[2]] : middle(chart.ahead(square(), 4));
+  const off = ((((Math.atan2(x, z) * 2048) / Math.PI - ram.r32(me() + 0x70)) % 4096) + 6144) % 4096 - 2048;
+  return Math.abs(off) < 100 ? 0 : off > 0 ? LEFT : RIGHT;
+};
 function progress(): number {
-  if (FREE) return Math.hypot(pos()[0] - goal.e.pos[0], pos()[2] - goal.e.pos[2]);
+  if (FREE) return sail();
   const p = pos(); let best = Infinity, val = Infinity;
   const l = byPath.get(camera.path) ?? [];
   const ci = Math.min(l.length - 1, camera.progress >> 8); if (ci < 0) return Infinity;
@@ -76,14 +112,14 @@ const DIRS = [UP, UP | RIGHT, RIGHT, RIGHT | DOWN, DOWN, DOWN | LEFT, LEFT, LEFT
 type Cell = { snap: any; val: number; prev: Cell | null; pads: number[]; tries: number; dir: number; len: number; frames: number; key: string };
 const cells = new Map<string, Cell>();
 const fpath = () => ram.r32(G.updateMask);
-const DOOMED = (opt.doomed ?? '').split(',').filter(Boolean).map(Number);
+const DOOMED = (opt.doomed ?? (FREE ? '64' : '')).split(',').filter(Boolean).map(Number);
 const dead = () => { const m = fpath(); if (DOOMED.length && DOOMED.includes(ram.r32(me() + 0x1c))) return true; return !(m & 2) && !(m & 0x40000000); };
 const won = () => ram.r32(G.nextLevelId) !== -1;
 const key = (val: number) => { const p = pos(); const y = Math.round(p[1] / 300), q = Math.round(val / 250); const o = goal.n; return `${q},${Math.round(p[0] / 350)},${y},${Math.round(p[2] / 350)},${ram.r32(me() + 0x100) >>> 28},${PHASE ? Math.floor(ram.r32(G.gameTimer) / PHASE) % 6 : 0}`; };
 const PHASE = Number(opt.phase ?? 0), RIDE = Number(opt.ride ?? 0);
 const WAIT = Number(opt.wait ?? 0), waited = new Set<string>(); const spot = (val: number) => { const p = pos(); return `${Math.round(p[0] / 500)},${Math.round(p[1] / 300)},${Math.round(p[2] / 500)}`; };
 const SPEED = Number(opt.speed ?? 0), FAST = !!opt.fast;
-const DEATH = Number(opt.death ?? 0);
+const DEATH = Number(opt.death ?? (FREE ? 300 : 0));
 const PEN = Number(opt.pen ?? 60);
 let frames = 0, faults = 0, known = 0;
 for (let i = 0; i < 230; i++) L.step(0);
@@ -118,9 +154,11 @@ while (Date.now() - t0 < Number(secs) * 1000 && !win) {
     if (r < (FAST ? 0.12 : 0.35)) dir = pick(DIRS); else if (r < (PHASE ? 0.5 : 0.42)) dir = 0; else if (r < 0.6 && dir) { const k = DIRS.indexOf(dir); dir = DIRS[(k + pick([1, 7])) % 8]; }
     const n = 3 + Math.floor(rnd() * rnd() * 45);
     const a = FAST && rnd() < 0.45 ? 0.7 : rnd(), hold = 2 + Math.floor(rnd() * 14), at = Math.floor(rnd() * 6), dbl = rnd() < 0.35 ? hold + 3 + Math.floor(rnd() * 12) : 1e9;
+    const sea = rnd(), gas = rnd() < 0.8;
     for (let f = 0; f < n; f++) {
       let pad = dir;
-      if (a < 0.45) { if (f >= at && f < at + hold) pad |= X; if (f >= dbl && f < dbl + 6) pad |= rnd() < 0.5 ? SQ : X; }
+      if (FREE) pad = (sea < 0.7 ? steer() : dir & 0xa000) | (gas || f % 40 > 25 ? X : 0) | (a > 0.95 && f < 4 ? SQ : 0);
+      else if (a < 0.45) { if (f >= at && f < at + hold) pad |= X; if (f >= dbl && f < dbl + 6) pad |= rnd() < 0.5 ? SQ : X; }
       else if (a < 0.62) { if (f >= at && f < at + 3) pad |= SQ; }
       else if (a < 0.72) { if (f >= at && f < at + 4) pad |= O; if (f >= at + 7 && f < at + 7 + hold) pad |= X; }
       pads.push(pad); frames++;

@@ -47,8 +47,8 @@ Prepared at the end of the Crash 2 project. Done:
 - Plan step 9, demos: the title's seven demos play as in the original, to the same last frame, place and state
   (section "The demos, beside the real game").
 
-- The 19 ordinary levels can be finished, and the five bosses beaten (sections "The ordinary levels, played to their ends"
-  and "The boss fights").
+- The 19 ordinary levels and the four jet ski levels can be finished, and the five bosses beaten (sections "The ordinary levels, played to their ends"
+  "The boss fights" and "The jet ski levels, sailed to their ends").
 
 Not done: the rest of steps 7 and 8, and the plan after step 9.
 
@@ -516,8 +516,8 @@ Not covered: sound, the picture itself, and all that the demos don't show (bosse
 - 18's flood is a cycle of 300 frames of g[194]: dry for 120, then it rises, about 270 at its highest, and falls. High floors and
   the raft PlatC #280 (59903, 117760), which floats up with the water, are the safe places. Player states 65, 67, 69: caught.
 - **Not covered:** the runs take the shortest way: no boxes, gems, bonus rounds, death routes or time trials, and they
-  are not compared with the real game. The jet ski levels (0D 19 21 27) have not been finished: the search finds
-  no way through the ski levels yet (it steers straight at the exit, and there are no camera path points to follow).
+  are not compared with the real game. The jet ski levels and the bosses have their own
+  sections.
 
 ## The boss fights (2026-12-26, `tools/bossfight.ts`, `test/playthrough.ts`)
 
@@ -530,6 +530,18 @@ Not covered: sound, the picture itself, and all that the demos don't show (bosse
   percentage, x.12). 29 and 2A run by themselves to their ends (4843 and 7950 frames) and then ask for the warp room.
 - N. Gin was beaten without the refilled health that `test/flight.ts` uses. It is close: the run ends with 2 of 100 left.
 - **Not covered:** the attack patterns, their speed and the picture are not compared with the real game. The scripts are the disc's own.
+
+## The jet ski levels, sailed to their ends (2026-12-26, `tools/autopilot.ts`, `tools/seachart.ts`)
+
+- 0D, 19, 21 and 27 are sailed from start to portal with the pad only, without a script fault; the engine needed no change. 0D and 19 ask
+  for level 3A, 21 and 27 for 2. The runs are in `test/plays.json`, played again by `test/playthrough.ts`.
+- The course is long: in 0D the exit is 145,000 units away in a straight line and 1.13 million round the islands. `seachart.ts` works
+  it out from the wall map (pointer at 80067760).
+- **21 and 27: the exit is closed by five nitro crates** (type 0x22, subtype 18). The ! crate (subtype 24; 21: 28296, 26091; 27: 54068,
+  69123) blows them up: BoxsC state 15 on, which also sets bit 1 of g[139] (@94b). So the way is first there, then to the exit. Both ! crates
+  float high (y 1535 and 1227) and are reached by a jump.
+- WildC state 64: blown up by a mine (OcMiC) or a nitro crate. He comes back at the start about 100 frames later.
+- **Not covered:** the runs go straight for the exit: no other boxes, and nothing is compared with the real game.
 
 ## Memory card (2026-12-26, `gool/cardmanager.ts`)
 
